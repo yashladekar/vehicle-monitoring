@@ -2,7 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 
-import type { SimCommand, SimEvent, SimIncident, SimMessage, Snapshot } from "./protocol";
+import type { BlackBoxRecording, SimCommand, SimEvent, SimIncident, SimMessage, Snapshot } from "./protocol";
 
 export type IncidentRecord = SimIncident & { status: "open" | "scheduled" | "resolved" };
 
@@ -10,6 +10,8 @@ type State = {
   snapshot: Snapshot | null;
   incidents: IncidentRecord[];
   events: SimEvent[];
+  /** Black box captures, newest first. Kept in memory only. */
+  recordings: BlackBoxRecording[];
   speed: number;
   /** Set when the browser could not start or keep the worker running. */
   failed: boolean;
@@ -17,13 +19,23 @@ type State = {
 
 const MAX_INCIDENTS = 60;
 const MAX_EVENTS = 60;
+const MAX_RECORDINGS = 20;
+
+const INITIAL_STATE: State = {
+  snapshot: null,
+  incidents: [],
+  events: [],
+  recordings: [],
+  speed: 1,
+  failed: false,
+};
 
 /**
  * Owns the worker and the latest simulation state. React panels subscribe with `useSim`; the map
  * reads `frames` directly on every animation frame so it can interpolate between snapshots.
  */
 export class SimulationStore {
-  private state: State = { snapshot: null, incidents: [], events: [], speed: 1, failed: false };
+  private state: State = INITIAL_STATE;
   private listeners = new Set<() => void>();
   private messageListeners = new Set<(message: SimMessage) => void>();
   private worker: Worker | null = null;
@@ -51,7 +63,7 @@ export class SimulationStore {
 
   send(command: SimCommand) {
     if (command.type === "speed") this.set({ speed: command.factor });
-    if (command.type === "reset") this.set({ incidents: [], events: [] });
+    if (command.type === "reset") this.set({ incidents: [], events: [], recordings: [] });
     this.worker?.postMessage(command);
   }
 
@@ -97,6 +109,11 @@ export class SimulationStore {
       case "event":
         this.set({ events: [message.event, ...this.state.events].slice(0, MAX_EVENTS) });
         break;
+      case "recording":
+        this.set({
+          recordings: [message.recording, ...this.state.recordings].slice(0, MAX_RECORDINGS),
+        });
+        break;
       case "incident":
         this.set({
           incidents: [{ ...message.incident, status: "open" as const }, ...this.state.incidents].slice(
@@ -122,20 +139,12 @@ export class SimulationStore {
 
 export const simulation = new SimulationStore();
 
-const SERVER_STATE: State = {
-  snapshot: null,
-  incidents: [],
-  events: [],
-  speed: 1,
-  failed: false,
-};
-
 /** The selector must return a primitive or a reference already held in state. */
 export function useSim<T>(selector: (state: State) => T): T {
   return useSyncExternalStore(
     simulation.subscribe,
     () => selector(simulation.getState()),
-    () => selector(SERVER_STATE),
+    () => selector(INITIAL_STATE),
   );
 }
 

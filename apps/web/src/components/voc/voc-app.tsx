@@ -2,8 +2,16 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { cn } from "@vehicle-monitoring/ui/lib/utils";
-import { FLEET_TOTAL, H3_RES, HERO_COUNT, HOME_METRO } from "@vehicle-monitoring/voc-core";
+import {
+  FLEET_TOTAL,
+  H3_RES,
+  HERO_COUNT,
+  HOME_METRO,
+  type Point,
+  pointToCell,
+} from "@vehicle-monitoring/voc-core";
 import dynamic from "next/dynamic";
+import { useCallback, useState } from "react";
 
 import { DriverApp } from "@/components/driver/driver-app";
 import { FleetMap } from "@/components/map/fleet-map";
@@ -12,9 +20,10 @@ import { useSim } from "@/simulation/store";
 import { useTRPC } from "@/utils/trpc";
 
 import { DemoDirector } from "./demo-director";
-import { IncidentFeed } from "./incident-feed";
+import { OperationsPanel } from "./operations-panel";
 import { VehicleInspector } from "./vehicle-inspector";
 import { type ApiStatus, type Persona, useVoc } from "./voc-provider";
+import { draftToZone, type ZoneDraft } from "./zones-panel";
 
 // The provider owns a Web Worker and browser storage, so nothing below it can render on the server.
 const VocProvider = dynamic(() => import("./voc-provider").then((m) => m.VocProvider), {
@@ -70,6 +79,12 @@ function Shell() {
 function FleetCommand() {
   const trpc = useTRPC();
   const { demoSessionId, selectedId, select } = useVoc();
+  const [draft, setDraft] = useState<ZoneDraft | null>(null);
+  const pick = useCallback(
+    (point: Point) =>
+      setDraft((d) => d && { ...d, center: pointToCell(point, H3_RES.street) }),
+    [],
+  );
   const { data } = useQuery({
     ...trpc.fleet.getClusters.queryOptions({
       demoSessionId,
@@ -91,8 +106,8 @@ function FleetCommand() {
       className={cn(
         "grid min-h-0 max-lg:grid-cols-1",
         selectedId
-          ? "lg:grid-cols-[17.5rem_minmax(0,1fr)_25rem] xl:grid-cols-[19rem_minmax(0,1fr)_27rem]"
-          : "lg:grid-cols-[19rem_minmax(0,1fr)]",
+          ? "lg:grid-cols-[18.5rem_minmax(0,1fr)_25rem] xl:grid-cols-[21rem_minmax(0,1fr)_27rem]"
+          : "lg:grid-cols-[21rem_minmax(0,1fr)]",
       )}
     >
       <h1 className="sr-only">Fleet Command</h1>
@@ -100,10 +115,12 @@ function FleetCommand() {
         selectedId={selectedId}
         onSelect={select}
         patchedDistricts={patched}
+        draftZone={draft && draftToZone(draft)}
+        onPickPoint={draft ? pick : undefined}
         className="max-lg:h-[52svh] lg:order-2"
       />
       <div className="grid min-h-0 max-lg:order-3 max-lg:h-[36rem] lg:order-1">
-        <IncidentFeed />
+        <OperationsPanel draft={draft} setDraft={setDraft} />
       </div>
       {selectedId && (
         <div className="grid min-h-0 max-lg:order-2 lg:order-3">

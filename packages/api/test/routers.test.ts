@@ -52,6 +52,11 @@ async function report(vehicleId: string, dtc: "P0118" | "U0100") {
   return id;
 }
 
+async function signOff() {
+  await api.ota.approveRelease({ demoSessionId, role: "homologation", approver: "Ada" });
+  await api.ota.approveRelease({ demoSessionId, role: "cybersecurity", approver: "Grace" });
+}
+
 describe("fleet", () => {
   it("counts faults by hexagon and keeps sessions apart", async () => {
     const id = await report(DRIVER_VEHICLE_ID, "P0118");
@@ -119,11 +124,12 @@ describe("OTA", () => {
   it("records NRC 0x22 while moving, then canary, then promotion", async () => {
     const vehicleId = HERO_FLEET[6]!.id;
     const incidentId = await report(vehicleId, "U0100");
-    const target = { demoSessionId, vehicleId, district: district.cell, incidentId };
+    const target = { demoSessionId, vehicleId, district: district.cell, incidentId, socPct: 60 };
 
     const refused = await api.ota.deployCanary({ ...target, motion: { gear: "D", speedKph: 47 } });
     expect(refused).toMatchObject({ accepted: false, nrc: "0x22", rollout: { stage: "blocked" } });
 
+    await signOff();
     const started = await api.ota.deployCanary({ ...target, motion: parked });
     expect(started).toMatchObject({ accepted: true, rollout: { stage: "canary", percent: 5 } });
 
@@ -158,12 +164,14 @@ describe("OTA", () => {
   it("rolls back an unhealthy canary and leaves the fault open", async () => {
     const vehicleId = HERO_FLEET[6]!.id;
     const incidentId = await report(vehicleId, "U0100");
+    await signOff();
     const { rollout } = await api.ota.deployCanary({
       demoSessionId,
       vehicleId,
       district: district.cell,
       incidentId,
       motion: parked,
+      socPct: 60,
     });
     const size = canarySize(district.vehicles);
     const done = await api.ota.completeCanary({
@@ -177,14 +185,108 @@ describe("OTA", () => {
   });
 
   it("still deploys when the referenced incident was never saved", async () => {
+    await signOff();
     const result = await api.ota.deployCanary({
       demoSessionId,
       vehicleId: HERO_FLEET[6]!.id,
       district: district.cell,
       incidentId: crypto.randomUUID(),
       motion: parked,
+      socPct: 60,
     });
     expect(result.rollout.incidentId).toBeNull();
+  });
+});
+
+describe("release governance", () => {
+  const deploy = (extra: { vehicleId?: string; socPct?: number } = {}) =>
+    api.ota.deployCanary({
+      demoSessionId,
+      vehicleId: HERO_FLEET[6]!.id,
+      district: district.cell,
+      motion: parked,
+      socPct: 60,
+      ...extra,
+    });
+
+  it("blocks a canary until two different people have signed", async () => {
+    await expect(deploy()).rejects.toThrow("homologation and cybersecurity");
+    await api.ota.approveRelease({ demoSessionId, role: "homologation", approver: "Ada" });
+    await expect(deploy()).rejects.toThrow("sign-off from cybersecurity");
+    await expect(
+      api.ota.approveRelease({ demoSessionId, role: "cybersecurity", approver: " ada " }),
+    ).rejects.toThrow("second person");
+    await expect(
+      api.ota.approveRelease({ demoSessionId, role: "homologation", approver: "Linus" }),
+    ).rejects.toThrow("already signed");
+    const approvals = await api.ota.approveRelease({
+      demoSessionId,
+      role: "cybersecurity",
+      approver: "Grace",
+    });
+    expect(approvals.map((a) => a.approver)).toEqual(["Ada", "Grace"]);
+    expect((await deploy()).accepted).toBe(true);
+    // Refused attempts for a missing signature leave no rollout behind.
+    expect(await api.ota.list({ demoSessionId })).toHaveLength(1);
+  });
+
+  it("holds the two-person rule when both signatures arrive at once", async () => {
+    const results = await Promise.allSettled(
+      (["homologation", "cybersecurity"] as const).map((role) =>
+        api.ota.approveRelease({ demoSessionId, role, approver: "Ada" }),
+      ),
+    );
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    await expect(deploy()).rejects.toThrow("still needs sign-off");
+  });
+
+  it("keeps sign-offs per session and clears them on reset", async () => {
+    await signOff();
+    const other = await api.ota.governance({ demoSessionId: crypto.randomUUID() });
+    expect(other.approvals).toEqual([]);
+    expect(other.manifestSha256).toMatch(/^[0-9a-f]{64}$/);
+    await api.fleet.resetDemo({ demoSessionId });
+    expect((await api.ota.governance({ demoSessionId })).approvals).toEqual([]);
+  });
+
+  it("refuses an electric car without the power reserve", async () => {
+    await signOff();
+    expect(await deploy({ vehicleId: DRIVER_VEHICLE_ID, socPct: 12 })).toMatchObject({
+      accepted: false,
+      rollout: { stage: "blocked", reason: "battery is at 12%, below 20%" },
+    });
+  });
+});
+
+describe("geofences", () => {
+  const zone = () => ({
+    id: crypto.randomUUID(),
+    name: "Depot",
+    kind: "speed_limit" as const,
+    center: cell,
+    rings: 1,
+    limitKph: 20,
+  });
+
+  it("stores, lists and removes zones within one session", async () => {
+    const mine = zone();
+    await api.geofence.create({ demoSessionId, zone: mine });
+    await api.geofence.create({ demoSessionId, zone: mine });
+    expect(await api.geofence.list({ demoSessionId })).toEqual([mine]);
+    const stranger = crypto.randomUUID();
+    expect(await api.geofence.list({ demoSessionId: stranger })).toEqual([]);
+    await api.geofence.remove({ demoSessionId: stranger, id: mine.id });
+    expect(await api.geofence.list({ demoSessionId })).toHaveLength(1);
+    await api.geofence.remove({ demoSessionId, id: mine.id });
+    expect(await api.geofence.list({ demoSessionId })).toEqual([]);
+  });
+
+  it("rejects invalid zones and caps how many a session keeps", async () => {
+    await expect(
+      api.geofence.create({ demoSessionId, zone: { ...zone(), limitKph: null } }),
+    ).rejects.toThrow();
+    for (let i = 0; i < 12; i++) await api.geofence.create({ demoSessionId, zone: zone() });
+    await expect(api.geofence.create({ demoSessionId, zone: zone() })).rejects.toThrow("up to 12");
   });
 });
 

@@ -2,6 +2,7 @@ import type { CreateFastifyContextOptions } from "@trpc/server/adapters/fastify"
 import type { Context as ApiContext } from "@vehicle-monitoring/api/context";
 import { fromNodeHeaders } from "better-auth/node";
 
+import { ENV } from "./env.server";
 import { db } from "./services";
 import { auth } from "./services";
 
@@ -12,6 +13,7 @@ export async function createContext({ req }: CreateFastifyContextOptions): Promi
   return {
     db,
     session,
+    socAdminEmail: ENV.SOC_ADMIN_EMAIL || undefined,
   };
 }
 

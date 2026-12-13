@@ -12,6 +12,7 @@
     "check-types": "turbo run check-types",
     "dev:web": "turbo run dev -F web --",
     "dev:server": "turbo run dev -F server --",
+    "dev:soc": "turbo run dev -F soc --",
     "db:push": "turbo run db:push -F @vehicle-monitoring/db --",
     "db:studio": "turbo run db:studio -F @vehicle-monitoring/db --",
     "db:generate": "turbo run db:generate -F @vehicle-monitoring/db --",
@@ -27,8 +28,8 @@
     "deploy": "pnpm dlx vercel deploy",
     "deploy:prod": "pnpm dlx vercel deploy --prod",
     "deploy:check": "pnpm dlx vercel deploy --dry",
-    "env:generate": "varlock codegen --path ./apps/web/ && varlock codegen --path ./apps/server/ && varlock codegen --path ./packages/db/",
-    "postinstall": "varlock codegen --path ./apps/web/ && varlock codegen --path ./apps/server/ && varlock codegen --path ./packages/db/",
+    "env:generate": "varlock codegen --path ./apps/web/ && varlock codegen --path ./apps/soc/ && varlock codegen --path ./apps/server/ && varlock codegen --path ./packages/db/",
+    "postinstall": "varlock codegen --path ./apps/web/ && varlock codegen --path ./apps/soc/ && varlock codegen --path ./apps/server/ && varlock codegen --path ./packages/db/",
     "auth:generate": "cd apps/server && pnpm run auth:generate",
     "test": "turbo run test"
   },

@@ -3,6 +3,9 @@ import {
   cellPolygon,
   childClusters,
   fromLatLng,
+  type Geofence,
+  type GeofenceKind,
+  geofenceOutline,
   type H3Cluster,
   type Hazard,
   HOME_METRO,
@@ -13,7 +16,7 @@ import {
 
 import { getNetwork, pointOnEdge } from "@/simulation/network";
 import type { V2xLink, VehicleState } from "@/simulation/protocol";
-import { signalFor } from "@/simulation/signals";
+import { signalFor, type SignalPriority } from "@/simulation/signals";
 
 export type View = { x: number; y: number; k: number };
 export type ClusterLevel = "metro" | "district" | "street";
@@ -36,6 +39,12 @@ export const COLOR = {
   critical: "#ff5c61",
   text: "#e6edf0",
   muted: "#93a4ad",
+};
+
+/** Checked for colour-blind separation on the map ground; every zone is also named on the map. */
+export const ZONE_COLOR: Record<GeofenceKind, string> = {
+  speed_limit: "#c77dd6",
+  low_emission: "#8fa83a",
 };
 
 /** Single-hue ramp, dark to light, for represented vehicles per hexagon. */
@@ -235,7 +244,73 @@ export function drawHexes(
   ctx.globalAlpha = 1;
 }
 
-export function drawSignals(ctx: CanvasRenderingContext2D, k: number, timeS: number) {
+const zonePaths = new Map<string, Path2D>();
+const zonePath = (zone: Geofence) => {
+  const key = `${zone.center}:${zone.rings}`;
+  let outline = zonePaths.get(key);
+  if (!outline) {
+    outline = path(geofenceOutline(zone), true);
+    zonePaths.set(key, outline);
+  }
+  return outline;
+};
+
+export function drawZones(ctx: CanvasRenderingContext2D, zones: readonly Geofence[], k: number) {
+  for (const zone of zones) {
+    const outline = zonePath(zone);
+    ctx.fillStyle = ctx.strokeStyle = ZONE_COLOR[zone.kind];
+    ctx.globalAlpha = 0.14;
+    ctx.fill(outline);
+    ctx.globalAlpha = 0.95;
+    ctx.lineWidth = 1.6 / k;
+    ctx.setLineDash([7 / k, 4 / k]);
+    ctx.stroke(outline);
+  }
+  ctx.setLineDash([]);
+  ctx.globalAlpha = 1;
+}
+
+export function drawZoneLabels(
+  ctx: CanvasRenderingContext2D,
+  zones: readonly Geofence[],
+  project: Project,
+  k: number,
+) {
+  if (k < 0.045) return;
+  for (const zone of zones) {
+    const top = geofenceOutline(zone).reduce((a, b) => (a.y > b.y ? a : b));
+    const p = project(top);
+    const text = zone.limitKph === null ? zone.name : `${zone.name} ${zone.limitKph}`;
+    label(ctx, text, p.x - 30, p.y - 12, ZONE_COLOR[zone.kind]);
+  }
+}
+
+/** Marks the corridors whose signals currently favour them. */
+export function drawPriorityCorridors(
+  ctx: CanvasRenderingContext2D,
+  active: (corridorId: string) => boolean,
+  k: number,
+) {
+  const net = getNetwork();
+  ctx.strokeStyle = COLOR.v2i;
+  ctx.globalAlpha = 0.55;
+  ctx.lineWidth = strokeWidth(46, 3.5, k);
+  for (const corridor of net.corridors) {
+    if (!active(corridor.id)) continue;
+    for (const id of corridor.edges) {
+      const edge = net.edges[id]!;
+      if (!edge.tunnel) ctx.stroke(path(edge.points));
+    }
+  }
+  ctx.globalAlpha = 1;
+}
+
+export function drawSignals(
+  ctx: CanvasRenderingContext2D,
+  k: number,
+  timeS: number,
+  priority: SignalPriority,
+) {
   if (k < 0.1) return;
   const net = getNetwork();
   const r = Math.max(5, 2.4 / k);
@@ -243,7 +318,7 @@ export function drawSignals(ctx: CanvasRenderingContext2D, k: number, timeS: num
     ctx.fillStyle = green ? "#3fae7a" : "#b4494d";
     ctx.beginPath();
     for (const s of getBaseMap().signals) {
-      if (signalFor(net, s.id, s.heading, timeS).green !== green) continue;
+      if (signalFor(net, s.id, s.heading, timeS, priority).green !== green) continue;
       ctx.moveTo(s.x + r, s.y);
       ctx.arc(s.x, s.y, r, 0, Math.PI * 2);
     }

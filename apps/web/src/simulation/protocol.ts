@@ -1,9 +1,12 @@
 import type {
+  AttackKind,
   CanFrame,
   DtcCode,
   EcuId,
   Gear,
+  Geofence,
   Hazard,
+  IdsFinding,
   Severity,
   TelemetryTier,
   UdsMessage,
@@ -66,6 +69,69 @@ export type VehicleState = {
   batteryTempC: number;
   busLoadPct: number;
   firmware: string;
+  wear: Wear;
+  odometerKm: number;
+  socPct: number;
+};
+
+export type GeofenceState = Geofence & { inside: number };
+
+export type GeofenceViolation = {
+  id: string;
+  geofenceId: string;
+  vehicleId: string;
+  detail: string;
+  timeS: number;
+  /** Visits by this car that broke the rule. */
+  count: number;
+};
+
+export type CorridorState = {
+  id: string;
+  priority: boolean;
+  vehicles: number;
+  /** Cars held at a red signal on the corridor. */
+  waiting: number;
+  hazards: number;
+  /** Two-minute moving average, null until a car has used the corridor. */
+  meanKph: number | null;
+  /** The average when priority was switched on, for a before-and-after comparison. */
+  baselineKph: number | null;
+};
+
+export type SecurityAlert = {
+  id: string;
+  vehicleId: string;
+  kind: AttackKind;
+  status: "open" | "contained" | "closed";
+  findings: IdsFinding[];
+  firstS: number;
+  closedS: number | null;
+  /** Time from the first injected frame to detection; null if the attack predates this visit. */
+  detectedInS: number | null;
+  /** Time from detection to isolation; null until then, or if it happened before this visit. */
+  containedInS: number | null;
+  blockedFrames: number;
+};
+
+export type BlackBoxSample = {
+  t: number;
+  x: number;
+  y: number;
+  speedKph: number;
+  accel: number;
+  steeringDeg: number;
+  brakePct: number;
+  busLoadPct: number;
+};
+
+/** What the on-board recorder keeps around a trigger: 30 seconds before and 10 after. */
+export type BlackBoxRecording = {
+  id: string;
+  vehicleId: string;
+  reason: string;
+  triggerS: number;
+  samples: BlackBoxSample[];
 };
 
 export type V2xLink = {
@@ -122,6 +188,10 @@ export type Snapshot = {
   scenario: ScenarioState | null;
   rollout: RolloutState | null;
   uplink: { bytesPerSec: number; streaming: number; heartbeatBytes: number };
+  geofences: GeofenceState[];
+  violations: GeofenceViolation[];
+  corridors: CorridorState[];
+  alerts: SecurityAlert[];
 };
 
 export type SimIncident = {
@@ -160,7 +230,7 @@ export type SimCommand =
   | { type: "inject"; vehicleId: string; dtc: DtcCode }
   | { type: "safe_stop"; vehicleId: string }
   | { type: "resume"; vehicleId: string }
-  | { type: "ota_refused"; vehicleId: string }
+  | { type: "ota_refused"; vehicleId: string; reason: string }
   | {
       type: "ota_start";
       rolloutId: string;
@@ -179,6 +249,13 @@ export type SimCommand =
       patched: { vehicleId: string; version: string }[];
       faults: { vehicleId: string; dtc: DtcCode; scheduled: boolean }[];
     }
+  /** Replaces the zones drawn by the user; the city's own zones always apply. */
+  | { type: "geofences"; zones: Geofence[] }
+  | { type: "corridor_priority"; corridorId: string; enabled: boolean }
+  | { type: "uds"; vehicleId: string; bytes: number[] }
+  | { type: "attack"; vehicleId: string; kind: AttackKind }
+  | { type: "isolate"; vehicleId: string }
+  | { type: "evict_node"; vehicleId: string }
   | { type: "speed"; factor: number }
   | { type: "reset" };
 
@@ -188,6 +265,7 @@ export type SimMessage =
   | { type: "incident"; incident: SimIncident }
   | { type: "incident_resolved"; vehicleId: string; dtc: DtcCode }
   | { type: "hazard"; hazard: Hazard }
+  | { type: "recording"; recording: BlackBoxRecording }
   | { type: "scenario_started"; scenario: ScenarioId; vehicleId: string }
   | {
       type: "canary_reported";

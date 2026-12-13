@@ -4,14 +4,13 @@ import { useQuery } from "@tanstack/react-query";
 import { Button } from "@vehicle-monitoring/ui/components/button";
 import { cn } from "@vehicle-monitoring/ui/lib/utils";
 import {
-  checkFlashSafeState,
+  ALL_APPROVAL_ROLES,
+  checkFlashPreconditions,
   describeFrame,
-  describeUds,
   DTC_CATALOG,
   ECU_NAMES,
   formatBytes,
   formatCanId,
-  formatUds,
   getCanMessage,
   getHeroVehicle,
   type HeroVehicle,
@@ -33,6 +32,9 @@ import type { RolloutState, VehicleDetail, VehicleState } from "@/simulation/pro
 import { simulation, useSim, useVehicle } from "@/simulation/store";
 import { useTRPC } from "@/utils/trpc";
 
+import { BlackBoxTab } from "./black-box-tab";
+import { DiagnosticTerminal } from "./diagnostic-terminal";
+import { ForecastTab } from "./forecast-tab";
 import { ServiceBooking } from "./service-booking";
 import { useVoc } from "./voc-provider";
 import { WavePanel } from "./wave-panel";
@@ -45,7 +47,9 @@ const VehicleTwin = dynamic(() => import("@/components/twin/vehicle-twin"), {
 const TABS = [
   { id: "signals", label: "Signals" },
   { id: "frames", label: "CAN frames" },
-  { id: "uds", label: "UDS log" },
+  { id: "uds", label: "Terminal" },
+  { id: "forecast", label: "Forecast" },
+  { id: "recorder", label: "Black box" },
   { id: "vss", label: "VSS" },
   { id: "history", label: "History" },
 ] as const;
@@ -129,6 +133,10 @@ export function VehicleInspector({ vehicleId }: { vehicleId: string }) {
         <div id="inspector-panel" role="tabpanel" aria-labelledby={`tab-${tab}`} className="px-4 py-3">
           {tab === "history" ? (
             <History vehicleId={vehicleId} />
+          ) : tab === "recorder" ? (
+            <BlackBoxTab vehicleId={vehicleId} />
+          ) : tab === "forecast" ? (
+            <ForecastTab spec={spec} vehicle={vehicle} />
           ) : !detail ? (
             <p className="text-sm text-muted-foreground">Opening the high-resolution stream…</p>
           ) : tab === "signals" ? (
@@ -136,7 +144,11 @@ export function VehicleInspector({ vehicleId }: { vehicleId: string }) {
           ) : tab === "frames" ? (
             <FrameTable detail={detail} />
           ) : tab === "uds" ? (
-            <UdsLog detail={detail} />
+            <DiagnosticTerminal
+              detail={detail}
+              powertrain={spec.powertrain}
+              online={vehicle.cloudLink}
+            />
           ) : (
             <VssTable detail={detail} />
           )}
@@ -202,7 +214,7 @@ function describePart(part: TwinPart, v: VehicleState, d: VehicleDetail) {
   switch (part) {
     case "gateway_ecu":
       return d.blockedFramesPerSec > 0
-        ? `Rejecting ${formatCount(d.blockedFramesPerSec)} spoofed frames a second. Nothing forged is crossing to other domains.`
+        ? `Blocking ${formatCount(d.blockedFramesPerSec)} injected frames a second. Nothing forged is crossing to other domains.`
         : `Routing ${formatCount(d.framesPerSec)} frames a second. No frames rejected.`;
     case "engine_ecm":
       return `${ECU_NAMES.ECM} is ${ecu("ECM")}. Coolant is at ${Math.round(coolant ?? 0)} °C.`;
@@ -271,29 +283,6 @@ function FrameTable({ detail }: { detail: VehicleDetail }) {
         </tbody>
       </table>
     </div>
-  );
-}
-
-function UdsLog({ detail }: { detail: VehicleDetail }) {
-  if (detail.uds.length === 0)
-    return (
-      <p className="text-sm text-muted-foreground">
-        No diagnostic traffic yet. Faults and updates appear here.
-      </p>
-    );
-  return (
-    <ol className="space-y-2 text-[11px]">
-      {[...detail.uds].reverse().map((m, i) => (
-        <li key={detail.uds.length - i} className={cn(m.bytes[0] === 0x7f && "text-critical")}>
-          <span className="font-mono break-all">
-            {m.dir === "req" ? "Tester" : "ECU"} {formatUds(m)}
-          </span>
-          <span className={cn("block", m.bytes[0] !== 0x7f && "text-muted-foreground")}>
-            {describeUds(m)}
-          </span>
-        </li>
-      ))}
-    </ol>
   );
 }
 
@@ -372,11 +361,17 @@ function History({ vehicleId }: { vehicleId: string }) {
 }
 
 function Remediation({ vehicle }: { vehicle: VehicleState }) {
-  const { deployCanary, deploying, bookings, completeService } = useVoc();
+  const { deployCanary, deploying, bookings, completeService, released, approvals, setPanel } =
+    useVoc();
   const rollout = useSim((s) => s.snapshot?.rollout ?? null);
   const [bookingOpen, setBookingOpen] = useState(false);
 
-  const check = checkFlashSafeState({ gear: vehicle.gear, speedKph: vehicle.speedKph });
+  const check = checkFlashPreconditions({
+    gear: vehicle.gear,
+    speedKph: vehicle.speedKph,
+    powertrain: getHeroVehicle(vehicle.id)!.powertrain,
+    socPct: vehicle.socPct,
+  });
   const rolloutBusy =
     rollout !== null && ["canary", "verifying", "promoted"].includes(rollout.stage);
   const current = vehicle.firmware === OTA_TARGET_VERSION;
@@ -422,6 +417,18 @@ function Remediation({ vehicle }: { vehicle: VehicleState }) {
           </Button>
         )}
       </div>
+
+      {!released && !current && (
+        <p className="flex items-center justify-between gap-3 text-xs">
+          <span className="text-muted-foreground">
+            Release {OTA_TARGET_VERSION} has {approvals.length} of {ALL_APPROVAL_ROLES.length}{" "}
+            sign-offs.
+          </span>
+          <Button variant="outline" size="sm" onClick={() => setPanel("releases")}>
+            Review release
+          </Button>
+        </p>
+      )}
 
       <div className="grid grid-cols-2 gap-2">
         <Button

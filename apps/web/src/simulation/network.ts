@@ -21,6 +21,17 @@ export type RoadEdge = {
   bridge: boolean;
 };
 export type RoadNode = Point & { id: number; edges: number[]; signal: boolean; phase: number };
+export type SignalAxis = "ew" | "ns";
+export type Corridor = {
+  id: string;
+  name: string;
+  edges: number[];
+  /** Signals along the corridor, with the phase that serves it. */
+  signals: { node: number; axis: SignalAxis }[];
+};
+export const signalAxis = (heading: number): SignalAxis =>
+  Math.abs(Math.cos(heading)) >= Math.SQRT1_2 ? "ew" : "ns";
+
 export type RoadNetwork = {
   nodes: RoadNode[];
   edges: RoadEdge[];
@@ -31,6 +42,7 @@ export type RoadNetwork = {
   /** Approach, tunnel and exit edges, driven eastbound in the tunnel scenario. */
   tunnelRoute: number[];
   tunnelEdge: number;
+  corridors: Corridor[];
 };
 
 const RINGS = [450, 1000, 1650, 2400, 3250, 4200, 5200];
@@ -182,7 +194,31 @@ export function buildNetwork(): RoadNetwork {
   const eastbound = (ring: number) =>
     nodes[at(ring, 0)]!.edges.find((e) => edges[e]!.b === at(ring + 1, 0) && edges[e]!.a === at(ring, 0))!;
 
+  /** A straight run through the city: two opposite spokes, numbered 0 to 11 from east. */
+  const corridor = (id: string, name: string, spoke: number): Corridor => {
+    const route: number[] = [];
+    const signals: Corridor["signals"] = [];
+    for (const side of [spoke, spoke + 6])
+      for (let ring = 0; ring < RINGS.length - 1; ring++) {
+        const from = at(ring, (side * SPOKES[ring]!) / 12);
+        const to = at(ring + 1, (side * SPOKES[ring + 1]!) / 12);
+        const edge = edges.find((e) => e.a === from && e.b === to);
+        if (!edge) continue;
+        route.push(edge.id);
+        for (const node of [from, to])
+          if (nodes[node]!.signal && !signals.some((s) => s.node === node)) {
+            const end = node === from ? 0 : edge.length;
+            signals.push({ node, axis: signalAxis(pointOnEdge(edge, end, 1).heading) });
+          }
+      }
+    return { id, name, edges: route, signals };
+  };
+
   return {
+    corridors: [
+      corridor("east-west", "East-west axis", 0),
+      corridor("northeast-southwest", "Northeast-southwest axis", 2),
+    ],
     nodes,
     edges,
     streets,

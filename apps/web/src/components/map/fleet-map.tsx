@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  type Geofence,
   H3_RES,
   HAZARD_LABEL,
   parentCell,
@@ -12,6 +13,8 @@ import { cn } from "@vehicle-monitoring/ui/lib/utils";
 import { Crosshair, Minus, Plus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
+import { getNetwork } from "@/simulation/network";
+import { signalPriority } from "@/simulation/signals";
 import { simulation, useSim } from "@/simulation/store";
 
 import {
@@ -21,15 +24,19 @@ import {
   drawHazards,
   drawHexes,
   drawLinks,
+  drawPriorityCorridors,
   drawRoads,
   drawSignals,
   drawVehicles,
   drawWater,
+  drawZoneLabels,
+  drawZones,
   getHexLayer,
   LEVEL_ZOOM,
   levelFor,
   type Placed,
   type View,
+  ZONE_COLOR,
 } from "./layers";
 
 const MIN_K = 0.0035;
@@ -44,12 +51,24 @@ type Props = {
   onSelect?: (id: string) => void;
   /** Districts already running the patched firmware. */
   patchedDistricts?: string[];
+  /** A zone being drawn, shown before it is saved. */
+  draftZone?: Geofence | null;
+  /** While set, a click picks a place instead of a vehicle. */
+  onPickPoint?: (point: Point) => void;
   /** Follow-only mode for the companion app: no controls, no selection. */
   minimal?: boolean;
   className?: string;
 };
 
-export function FleetMap({ selectedId, onSelect, patchedDistricts, minimal, className }: Props) {
+export function FleetMap({
+  selectedId,
+  onSelect,
+  patchedDistricts,
+  draftZone = null,
+  onPickPoint,
+  minimal,
+  className,
+}: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [level, setLevel] = useState<ClusterLevel>("district");
@@ -65,6 +84,8 @@ export function FleetMap({ selectedId, onSelect, patchedDistricts, minimal, clas
     selectedId,
     onSelect,
     patched: new Set(patchedDistricts),
+    draftZone,
+    onPickPoint,
     hovered: null as string | null,
     placed: [] as Placed[],
   });
@@ -72,7 +93,9 @@ export function FleetMap({ selectedId, onSelect, patchedDistricts, minimal, clas
   useEffect(() => {
     live.current.onSelect = onSelect;
     live.current.patched = new Set(patchedDistricts);
-  }, [onSelect, patchedDistricts]);
+    live.current.draftZone = draftZone;
+    live.current.onPickPoint = onPickPoint;
+  }, [draftZone, onPickPoint, onSelect, patchedDistricts]);
 
   useEffect(() => {
     live.current.selectedId = selectedId;
@@ -197,14 +220,25 @@ export function FleetMap({ selectedId, onSelect, patchedDistricts, minimal, clas
         { alerts, patched: state.patched, hovered: state.hovered },
         Math.sin(pulse * Math.PI),
       );
+      const zones = [...(current?.geofences ?? []), ...(state.draftZone ? [state.draftZone] : [])];
+      const hasPriority = (id: string) =>
+        current?.corridors.some((c) => c.id === id && c.priority) ?? false;
+      if (nextLevel !== "metro") drawZones(ctx, zones, view.k);
+      drawPriorityCorridors(ctx, hasPriority, view.k);
       drawRoads(ctx, view.k);
-      drawSignals(ctx, view.k, current?.timeS ?? 0);
+      drawSignals(
+        ctx,
+        view.k,
+        current?.timeS ?? 0,
+        signalPriority(getNetwork(), hasPriority),
+      );
 
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       if (current) {
         if (nextLevel !== "metro") {
           drawLinks(ctx, current.links, positions, project, reducedMotion.matches ? 0 : now);
           drawHazards(ctx, current.hazards, project, HAZARD_LABEL, view.k);
+          drawZoneLabels(ctx, zones, project, view.k);
         }
         drawVehicles(ctx, placed, state.selectedId, view.k, pulse);
       }
@@ -265,7 +299,7 @@ export function FleetMap({ selectedId, onSelect, patchedDistricts, minimal, clas
         setHover(null);
         return;
       }
-      canvas.style.cursor = nearest(p) ? "pointer" : "grab";
+      canvas.style.cursor = state.onPickPoint ? "crosshair" : nearest(p) ? "pointer" : "grab";
       const hoverLevel = levelFor(state.view.k);
       const cell = pointToCell(world(p), H3_RES[hoverLevel]);
       const cluster = getHexLayer(hoverLevel).clusters.get(cell);
@@ -284,8 +318,10 @@ export function FleetMap({ selectedId, onSelect, patchedDistricts, minimal, clas
     };
     const up = (e: PointerEvent) => {
       if (drag && !drag.moved) {
-        const v = nearest(local(e));
-        if (v) state.onSelect?.(v.id);
+        const p = local(e);
+        const v = nearest(p);
+        if (state.onPickPoint) state.onPickPoint(world(p));
+        else if (v) state.onSelect?.(v.id);
       }
       drag = null;
     };
@@ -485,6 +521,8 @@ function MapLegend({ level }: { level: ClusterLevel }) {
           <LegendLine color={COLOR.v2v} label="V2V link" />
           <LegendLine color={COLOR.v2i} label="Signal advice" dashed />
           <LegendLine color={COLOR.critical} label="Quarantined" dashed />
+          <LegendLine color={ZONE_COLOR.speed_limit} label="Speed zone" dashed />
+          <LegendLine color={ZONE_COLOR.low_emission} label="Low emission zone" dashed />
         </>
       )}
     </div>

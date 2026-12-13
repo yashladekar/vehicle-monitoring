@@ -3,13 +3,19 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { TRPCClientError } from "@trpc/client";
 import {
-  checkFlashSafeState,
+  ALL_APPROVAL_ROLES,
+  APPROVAL_ROLES,
+  type ApprovalRole,
+  checkFlashPreconditions,
   districtFleet,
   DRIVER_VEHICLE_ID,
   type DtcCode,
   dtcCodeSchema,
   evaluateCanary,
+  type Geofence,
+  getHeroVehicle,
   H3_RES,
+  missingApprovals,
   OTA_TARGET_VERSION,
   pointToCell,
 } from "@vehicle-monitoring/voc-core";
@@ -20,7 +26,12 @@ import type { ScenarioId, SimMessage } from "@/simulation/protocol";
 import { simulation } from "@/simulation/store";
 import { useTRPC, useTRPCClient } from "@/utils/trpc";
 
+import { createSocLink } from "./soc-link";
+
 export type Persona = "fleet" | "driver";
+/** The left-hand workspace in Fleet Command. */
+export type Panel = "faults" | "security" | "zones" | "upkeep" | "releases";
+export type Approval = { role: ApprovalRole; approver: string; createdAt: Date };
 export type ApiStatus = "connecting" | "online" | "offline";
 
 export type Booking = {
@@ -40,6 +51,18 @@ type VocContextValue = {
   setPersona: (persona: Persona) => void;
   selectedId: string | null;
   select: (id: string | null) => void;
+  panel: Panel;
+  setPanel: (panel: Panel) => void;
+  approvals: Approval[];
+  /** Digest of the release content, known once the backend has answered. */
+  manifestSha256: string | null;
+  /** Both roles have signed the current release. */
+  released: boolean;
+  approve: (role: ApprovalRole, approver: string) => Promise<void>;
+  /** Signs every open role with its stand-in demo name. */
+  approveAsDemo: () => Promise<void>;
+  addZone: (zone: Geofence) => Promise<void>;
+  removeZone: (id: string) => Promise<void>;
   api: ApiStatus;
   runScenario: (id: ScenarioId) => void;
   /** Resolves to whether a rollout started. */
@@ -96,17 +119,32 @@ export function VocProvider({ children }: { children: React.ReactNode }) {
   const [api, setApi] = useState<ApiStatus>("connecting");
   const [deploying, setDeploying] = useState(false);
   const [bookings, setBookings] = useState<Booking[]>([]);
+  const [panel, setPanel] = useState<Panel>("faults");
+  const [approvals, setApprovals] = useState<Approval[]>([]);
+  const [manifestSha256, setManifestSha256] = useState<string | null>(null);
 
   const actions = useMemo(() => {
     /** Incident writes still in flight, so a rollout or booking can wait for its parent row. */
     const pendingReports = new Map<string, Promise<unknown>>();
     let localRollout: { id: string; zoneFleet: number } | null = null;
+    let signed: Approval[] = [];
+    let zones: Geofence[] = [];
+
+    const setSigned = (next: Approval[]) => {
+      signed = next;
+      setApprovals(next);
+    };
+    const setZones = (next: Geofence[]) => {
+      zones = next;
+      simulation.send({ type: "geofences", zones });
+    };
 
     const refresh = () =>
       void Promise.all([
         queryClient.invalidateQueries({ queryKey: trpc.fleet.getClusters.queryKey() }),
         queryClient.invalidateQueries({ queryKey: trpc.vehicle.inspect.queryKey() }),
         queryClient.invalidateQueries({ queryKey: trpc.service.findGarages.queryKey() }),
+        queryClient.invalidateQueries({ queryKey: trpc.ota.list.queryKey() }),
       ]);
 
     /** Runs a write and keeps the header's connection badge honest. */
@@ -125,6 +163,46 @@ export function VocProvider({ children }: { children: React.ReactNode }) {
       save(request).then(refresh, (error: unknown) => {
         if (isRejection(error)) console.error(error);
       });
+
+    const reportToSoc = createSocLink({
+      push: (alerts) => save(client.security.sync.mutate({ demoSessionId, alerts })),
+      run: ({ type, vehicleId }, first) => {
+        simulation.send({ type, vehicleId });
+        if (first)
+          toast.info(
+            type === "isolate"
+              ? `${vehicleId} isolated by the security team`
+              : `Rogue node on ${vehicleId} evicted by the security team`,
+          );
+      },
+    });
+
+    const loadGovernance = async () => {
+      const governance = await client.ota.governance.query({ demoSessionId });
+      setManifestSha256(governance.manifestSha256);
+      setSigned(governance.approvals.map((a) => ({ ...a, createdAt: new Date(a.createdAt) })));
+    };
+
+    const approve = async (role: ApprovalRole, approver: string) => {
+      try {
+        const list = await save(client.ota.approveRelease.mutate({ demoSessionId, role, approver }));
+        setSigned(list.map((a) => ({ ...a, createdAt: new Date(a.createdAt) })));
+      } catch (error) {
+        if (isRejection(error)) {
+          toast.error("Sign-off not recorded", { description: error.message });
+          return;
+        }
+        // Same two-person rule as the API, so working offline does not weaken it.
+        if (signed.some((a) => a.approver.toLowerCase() === approver.toLowerCase())) {
+          toast.error("Sign-off not recorded", { description: "A second person must sign." });
+          return;
+        }
+        setSigned([...signed, { role, approver, createdAt: new Date() }]);
+        toast.warning("Signed on this page only", {
+          description: "The backend is unreachable, so this sign-off will not be saved.",
+        });
+      }
+    };
 
     const select = (id: string | null) => {
       setSelectedId(id);
@@ -171,6 +249,9 @@ export function VocProvider({ children }: { children: React.ReactNode }) {
 
     const onMessage = (message: SimMessage) => {
       switch (message.type) {
+        case "snapshot":
+          void reportToSoc(message.snapshot);
+          break;
         case "incident": {
           const { id, vehicleId, dtc, cell, speedKph, busLoadPct } = message.incident;
           const report = saveQuietly(
@@ -211,6 +292,7 @@ export function VocProvider({ children }: { children: React.ReactNode }) {
           break;
         case "scenario_started":
           setPersonaState(message.scenario === "cooling_drift" ? "driver" : "fleet");
+          setPanel("faults");
           select(message.vehicleId);
           break;
       }
@@ -219,14 +301,17 @@ export function VocProvider({ children }: { children: React.ReactNode }) {
     /** Brings back open faults, hazards, patched cars and bookings saved by this session. */
     const restore = async () => {
       const scope = { demoSessionId };
-      const [incidents, hazards, rollouts, orders] = await save(
+      const [incidents, hazards, rollouts, orders, savedZones] = await save(
         Promise.all([
           client.fleet.listIncidents.query({ ...scope, limit: 60 }),
           client.fleet.listHazards.query(scope),
           client.ota.list.query(scope),
           client.service.listOpenOrders.query(scope),
+          client.geofence.list.query(scope),
+          loadGovernance(),
         ]),
       );
+      setZones([...savedZones, ...zones.filter((z) => !savedZones.some((s) => s.id === z.id))]);
       const faults = incidents.flatMap((row) => {
         const dtc = dtcCodeSchema.safeParse(row.dtc);
         return dtc.success && row.status !== "resolved" ? [{ ...row, dtc: dtc.data }] : [];
@@ -270,6 +355,38 @@ export function VocProvider({ children }: { children: React.ReactNode }) {
       setPersona,
       onMessage,
       restore,
+      approve,
+
+      approveAsDemo: async () => {
+        for (const role of missingApprovals(signed.map((a) => a.role)))
+          await approve(role, APPROVAL_ROLES[role].demoName);
+      },
+
+      addZone: async (zone: Geofence) => {
+        setZones([...zones, zone]);
+        try {
+          await save(client.geofence.create.mutate({ demoSessionId, zone }));
+        } catch (error) {
+          if (isRejection(error)) {
+            setZones(zones.filter((z) => z.id !== zone.id));
+            toast.error("Zone not added", { description: error.message });
+          } else
+            toast.warning("Zone added on this page only", {
+              description: "The backend is unreachable, so it will not be saved.",
+            });
+        }
+      },
+
+      removeZone: async (id: string) => {
+        setZones(zones.filter((z) => z.id !== id));
+        try {
+          await save(client.geofence.remove.mutate({ demoSessionId, id }));
+        } catch {
+          toast.warning("Zone removed on this page only", {
+            description: "It may come back when you reload.",
+          });
+        }
+      },
 
       runScenario: (id: ScenarioId) => simulation.send({ type: "scenario", scenario: id }),
 
@@ -280,9 +397,9 @@ export function VocProvider({ children }: { children: React.ReactNode }) {
         const district = pointToCell(vehicle, H3_RES.district);
         const zoneFleet = districtFleet(district);
         const refuse = (reason: string) => {
-          simulation.send({ type: "ota_refused", vehicleId });
+          simulation.send({ type: "ota_refused", vehicleId, reason });
           toast.error("Update refused: NRC 0x22", {
-            description: `Conditions not correct: ${reason}. Bring the vehicle to Park first.`,
+            description: `Conditions not correct: ${reason}.`,
           });
           return false;
         };
@@ -306,6 +423,7 @@ export function VocProvider({ children }: { children: React.ReactNode }) {
               vehicleId,
               district,
               motion,
+              socPct: vehicle.socPct,
               incidentId: incident?.id,
             }),
           );
@@ -317,11 +435,20 @@ export function VocProvider({ children }: { children: React.ReactNode }) {
         } catch (error) {
           if (isRejection(error)) {
             toast.error("Update not started", { description: error.message });
+            void loadGovernance().catch(() => undefined);
             return false;
           }
-          // The interlock is shared code, so the demo can continue without weakening it.
-          const check = checkFlashSafeState(motion);
+          // The rules are shared code, so the demo can continue without weakening them.
+          const check = checkFlashPreconditions({
+            ...motion,
+            powertrain: getHeroVehicle(vehicleId)!.powertrain,
+            socPct: vehicle.socPct,
+          });
           if (!check.safe) return refuse(check.reason);
+          if (missingApprovals(signed.map((a) => a.role)).length > 0) {
+            toast.error("Update not started", { description: "The release is not signed off yet." });
+            return false;
+          }
           const id = crypto.randomUUID();
           localRollout = { id, zoneFleet };
           begin(id);
@@ -383,6 +510,8 @@ export function VocProvider({ children }: { children: React.ReactNode }) {
 
       resetDemo: async () => {
         simulation.send({ type: "reset" });
+        zones = [];
+        setSigned([]);
         setBookings([]);
         setPersonaState("fleet");
         select(null);
@@ -428,6 +557,15 @@ export function VocProvider({ children }: { children: React.ReactNode }) {
         setPersona: actions.setPersona,
         selectedId,
         select: actions.select,
+        panel,
+        setPanel,
+        approvals,
+        manifestSha256,
+        released: ALL_APPROVAL_ROLES.every((r) => approvals.some((a) => a.role === r)),
+        approve: actions.approve,
+        approveAsDemo: actions.approveAsDemo,
+        addZone: actions.addZone,
+        removeZone: actions.removeZone,
         api,
         runScenario: actions.runScenario,
         deployCanary: actions.deployCanary,

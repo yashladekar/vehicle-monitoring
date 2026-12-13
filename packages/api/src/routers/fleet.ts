@@ -1,8 +1,10 @@
 import {
   garageOrders,
+  geofences,
   hazardZones,
   healthPassports,
   incidents,
+  otaApprovals,
   otaRollouts,
 } from "@vehicle-monitoring/db/schema/voc";
 import {
@@ -164,7 +166,15 @@ export const fleetRouter = router({
   /** Clears only this session's records. */
   resetDemo: demoProcedure.mutation(async ({ ctx, input }) => {
     await ctx.db.transaction(async (tx) => {
-      for (const table of [otaRollouts, garageOrders, healthPassports, hazardZones, incidents])
+      for (const table of [
+        otaRollouts,
+        otaApprovals,
+        garageOrders,
+        healthPassports,
+        hazardZones,
+        geofences,
+        incidents,
+      ])
         await tx.delete(table).where(eq(table.demoSessionId, input.demoSessionId));
     });
     return { ok: true };

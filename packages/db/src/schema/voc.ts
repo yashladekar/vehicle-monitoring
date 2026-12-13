@@ -30,6 +30,8 @@ export const rolloutStageEnum = pgEnum("ota_stage", [
   "rolled_back",
 ]);
 export const orderStatusEnum = pgEnum("garage_order_status", ["booked", "completed", "cancelled"]);
+export const approvalRoleEnum = pgEnum("approval_role", ["homologation", "cybersecurity"]);
+export const geofenceKindEnum = pgEnum("geofence_kind", ["speed_limit", "low_emission"]);
 export const hazardKindEnum = pgEnum("hazard_kind", ["pothole", "black_ice", "debris"]);
 
 const createdAt = () => timestamp("created_at", { withTimezone: true }).defaultNow().notNull();
@@ -175,4 +177,47 @@ export const hazardZones = pgTable(
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex("hazard_zones_session_cell_kind_unique").on(t.demoSessionId, t.cell, t.kind)],
+);
+
+/** Release sign-offs. Each one covers a manifest digest, so changed content needs a new sign-off. */
+export const otaApprovals = pgTable(
+  "ota_approvals",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    demoSessionId: uuid("demo_session_id").notNull(),
+    version: text("version").notNull(),
+    manifestSha256: text("manifest_sha256").notNull(),
+    role: approvalRoleEnum("role").notNull(),
+    /** As typed by the demo user; it is not an authenticated identity. */
+    approver: text("approver").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("ota_approvals_session_manifest_role_unique").on(
+      t.demoSessionId,
+      t.manifestSha256,
+      t.role,
+    ),
+    // Two-person rule, held by the database so simultaneous requests cannot get around it.
+    uniqueIndex("ota_approvals_session_manifest_approver_unique").on(
+      t.demoSessionId,
+      t.manifestSha256,
+      sql`lower(${t.approver})`,
+    ),
+  ],
+);
+
+export const geofences = pgTable(
+  "geofences",
+  {
+    id: uuid("id").primaryKey(),
+    demoSessionId: uuid("demo_session_id").notNull(),
+    name: text("name").notNull(),
+    kind: geofenceKindEnum("kind").notNull(),
+    center: text("center").notNull(),
+    rings: integer("rings").notNull(),
+    limitKph: integer("limit_kph"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("geofences_session_idx").on(t.demoSessionId)],
 );

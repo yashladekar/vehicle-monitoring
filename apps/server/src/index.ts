@@ -8,7 +8,7 @@ import { ENV } from "./env.server";
 import { auth } from "./services";
 
 const baseCorsConfig = {
-  origin: ENV.CORS_ORIGIN,
+  origin: ENV.SOC_ORIGIN ? [ENV.CORS_ORIGIN, ENV.SOC_ORIGIN] : ENV.CORS_ORIGIN,
   methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
   allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With"],
   credentials: true,

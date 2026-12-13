@@ -1,15 +1,21 @@
 import {
   acceptedFlashExchange,
+  type AttackKind,
+  ATTACKS,
   BASE_FIRMWARE,
   type BusSignals,
   busStats,
   CAN_MESSAGES,
   type CanFrame,
   canarySize,
-  checkFlashSafeState,
+  checkFlashPreconditions,
+  CITY_GEOFENCES,
+  classifyIntrusion,
   completedFlashExchange,
   decodeFrame,
   type DecodedFrame,
+  detectIntrusions,
+  type DiagState,
   DRIVER_VEHICLE_ID,
   DTC_CATALOG,
   type DtcCode,
@@ -17,8 +23,12 @@ import {
   encodeFrame,
   encodeHeartbeat,
   fromLatLng,
+  fuzzFrame,
   GATEWAY_FLOOD_LOAD_PCT,
   type Gear,
+  type Geofence,
+  geofenceCells,
+  geofenceViolation,
   H3_RES,
   type Hazard,
   HAZARD_LABEL,
@@ -27,10 +37,14 @@ import {
   HERO_FLEET,
   type HeroVehicle,
   isFrameAuthentic,
+  newDiagState,
   normalizeToVss,
+  OTA_TARGET_VERSION,
   pointToCell,
   readDtcExchange,
   refusedFlashExchange,
+  replayFrame,
+  respondUds,
   spoofEngineFrame,
   streamBatchBytes,
   thermalChargeLimitKw,
@@ -44,9 +58,13 @@ import { createRandom } from "@vehicle-monitoring/voc-core/random";
 
 import { getNetwork, pointOnEdge, type RoadEdge, type RoadNetwork } from "./network";
 import type {
+  BlackBoxSample,
+  CorridorState,
+  GeofenceViolation,
   RolloutState,
   ScenarioId,
   ScenarioState,
+  SecurityAlert,
   SimCommand,
   SimEventKind,
   SimMessage,
@@ -57,11 +75,22 @@ import type {
   VehicleStatus,
   WaveSample,
 } from "./protocol";
-import { signalFor } from "./signals";
+import { signalFor, type SignalPriority, signalPriority } from "./signals";
 
 export const STEP_S = 0.2;
 const CAR_LENGTH_M = 4.6;
-const FLOOD_FPS = 2750;
+const FLOOD_FPS = ATTACKS.flood.framesPerSec;
+const IDS_WINDOW_MS = 200;
+/** Every car is scanned this often. The one being watched is scanned every second. */
+const IDS_SWEEP_S = 2;
+const BLACK_BOX_BEFORE_S = 30;
+const BLACK_BOX_AFTER_S = 10;
+/** Time to brake gently from arterial speed to the lowest limits, so only non-compliance counts. */
+const ZONE_GRACE_S = 9;
+const MAX_VIOLATIONS = 30;
+const MAX_ALERTS = 30;
+const CORRIDOR_AVERAGE_S = 120;
+const DIAG_LOCKOUT_S = 10;
 const BATTERY_KWH = 75;
 const CANARY_S = 7;
 const PROMOTION_S = 7;
@@ -104,6 +133,10 @@ type Car = {
   wear: Wear;
   dtcs: DtcCode[];
   attackFor: number | null;
+  attackKind: AttackKind;
+  /** The attack was already running when this page opened, so its start time is unknown. */
+  attackRestored: boolean;
+  nextIdsScan: number;
   driftFrom: number | null;
   quarantined: boolean;
   peerAlerts: number;
@@ -116,6 +149,15 @@ type Car = {
   pendingHazard: Hazard | null;
   hazardSeen: string | null;
   uds: UdsMessage[];
+  diag: DiagState;
+  diagLockedUntil: number;
+  /** Whether the car obeys zone speed limits sent over V2N. */
+  speedAssist: boolean;
+  zoneLimitMps: number | null;
+  zoneVisits: Map<string, { since: number; reported: boolean }>;
+  history: BlackBoxSample[];
+  capture: { reason: string; triggerS: number } | null;
+  wearPredicted: boolean;
   prevWave: { rpm: number; steeringDeg: number; wheel: number };
 };
 
@@ -145,11 +187,20 @@ export class SimulationEngine {
   private nextHazardAt = 9;
   private bytesPerSec = 0;
   private wave: WaveSample[] = [];
+  private stepCount = 0;
+  private geofences: Geofence[] = [];
+  private zonesByCell = new Map<string, Geofence[]>();
+  private violations: GeofenceViolation[] = [];
+  private alerts: SecurityAlert[] = [];
+  private corridors: CorridorState[] = [];
+  private priority: SignalPriority = new Map();
   /** Closest bumper-to-bumper distance between convoy cars during the tunnel run. */
   tunnelMinGap = Infinity;
 
   constructor(private readonly emit: (message: SimMessage) => void) {
     this.build();
+    this.setGeofences([]);
+    this.resetCorridors();
   }
 
   // --- Setup ---------------------------------------------------------------
@@ -209,13 +260,18 @@ export class SimulationEngine {
           role === "driver"
             ? { brakePads: 0.38, tyres: 0.42, battery: 0.14, coolingValve: HEALTHY_VALVE_WEAR }
             : {
-                brakePads: 0.1 + this.random() * 0.5,
-                tyres: 0.1 + this.random() * 0.5,
+                // Up to just short of replacement, so the fleet always has some work coming due.
+                brakePads: 0.1 + this.random() * 0.68,
+                tyres: 0.1 + this.random() * 0.68,
                 battery: 0.05 + this.random() * 0.3,
                 coolingValve: 0.1 + this.random() * 0.25,
               },
         dtcs: [],
         attackFor: null,
+        attackKind: "flood",
+        attackRestored: false,
+        // Staggered, so the fleet's scans are spread evenly over the steps.
+        nextIdsScan: (i * STEP_S) % IDS_SWEEP_S,
         driftFrom: null,
         quarantined: false,
         peerAlerts: 0,
@@ -228,6 +284,15 @@ export class SimulationEngine {
         pendingHazard: null,
         hazardSeen: null,
         uds: [],
+        diag: newDiagState(),
+        diagLockedUntil: 0,
+        // One in five ordinary cars is too old for speed assistance, so zones have something to catch.
+        speedAssist: role !== "free" || i % 5 !== 2,
+        zoneLimitMps: null,
+        zoneVisits: new Map(),
+        history: [],
+        capture: null,
+        wearPredicted: false,
         prevWave: { rpm: 900, steeringDeg: 0, wheel: 0 },
       };
       this.place(car);
@@ -246,8 +311,38 @@ export class SimulationEngine {
     this.nextHazardAt = 9;
     this.bytesPerSec = 0;
     this.wave = [];
+    this.violations = [];
+    this.alerts = [];
     this.build();
+    this.setGeofences([]);
+    this.resetCorridors();
     this.event("info", null, "Simulation reset");
+  }
+
+  private setGeofences(zones: Geofence[]) {
+    this.geofences = [...CITY_GEOFENCES, ...zones];
+    this.zonesByCell.clear();
+    for (const zone of this.geofences)
+      for (const cell of geofenceCells(zone)) {
+        const list = this.zonesByCell.get(cell);
+        if (list) list.push(zone);
+        else this.zonesByCell.set(cell, [zone]);
+      }
+    const known = new Set(this.geofences.map((z) => z.id));
+    this.violations = this.violations.filter((v) => known.has(v.geofenceId));
+  }
+
+  private resetCorridors() {
+    this.corridors = this.network.corridors.map((c) => ({
+      id: c.id,
+      priority: false,
+      vehicles: 0,
+      waiting: 0,
+      hazards: 0,
+      meanKph: null,
+      baselineKph: null,
+    }));
+    this.priority = new Map();
   }
 
   // --- Commands ------------------------------------------------------------
@@ -283,7 +378,7 @@ export class SimulationEngine {
       }
       case "ota_refused": {
         const car = this.byId.get(command.vehicleId);
-        if (car) this.refuseFlash(car);
+        if (car) this.refuseFlash(car, command.reason);
         break;
       }
       case "ota_start":
@@ -334,6 +429,46 @@ export class SimulationEngine {
       case "restore":
         this.restore(command);
         break;
+      case "geofences":
+        this.setGeofences(command.zones);
+        break;
+      case "corridor_priority": {
+        const corridor = this.corridors.find((c) => c.id === command.corridorId);
+        if (!corridor || corridor.priority === command.enabled) break;
+        corridor.priority = command.enabled;
+        corridor.baselineKph = command.enabled ? corridor.meanKph : null;
+        this.priority = signalPriority(
+          this.network,
+          (id) => this.corridors.find((c) => c.id === id)!.priority,
+        );
+        const { name } = this.network.corridors.find((c) => c.id === corridor.id)!;
+        this.event("v2i", null, `${name}: signal priority ${command.enabled ? "on" : "off"}`);
+        break;
+      }
+      case "uds": {
+        const car = this.byId.get(command.vehicleId);
+        if (car) this.diagnose(car, command.bytes);
+        break;
+      }
+      case "attack": {
+        const car = this.byId.get(command.vehicleId);
+        if (car) this.attack(car, command.kind);
+        break;
+      }
+      case "isolate": {
+        const car = this.byId.get(command.vehicleId);
+        if (car && car.attackFor !== null && !car.quarantined) this.quarantine(car);
+        break;
+      }
+      case "evict_node": {
+        const car = this.byId.get(command.vehicleId);
+        // A flood exploits the old firmware, so only the patch ends it.
+        if (!car?.quarantined || car.attackKind === "flood") break;
+        car.attackFor = null;
+        car.quarantined = false;
+        this.event("security", car, "Rogue node evicted and bus keys rotated. Trust restored.");
+        break;
+      }
       case "speed":
         // Handled by the worker loop, which decides how many steps to run per tick.
         break;
@@ -363,6 +498,8 @@ export class SimulationEngine {
       }
       if (dtc === "U0100") {
         car.attackFor = 60;
+        car.attackKind = "flood";
+        car.attackRestored = true;
         car.quarantined = true;
       }
     }
@@ -374,7 +511,7 @@ export class SimulationEngine {
       this.heal(car);
       this.rollout = null;
       this.begin(id, car);
-      car.attackFor = 0;
+      this.beginAttack(car, "flood");
       this.event("security", car, "Unknown node is injecting 0x0C0 frames on the powertrain bus");
       this.completeStep(id, "flood");
     } else if (id === "cooling_drift") {
@@ -417,6 +554,7 @@ export class SimulationEngine {
           car.path = moved;
           car.step = 0;
           car.s = 200 - i * 34;
+          car.history = [];
           this.place(car);
         });
     }
@@ -432,6 +570,9 @@ export class SimulationEngine {
       car.pendingHazard = null;
       car.emergencyUntil = 0;
       car.cautionUntil = 0;
+      // The recorder must not show the jump to the staging point as driving.
+      car.history = [];
+      car.capture = null;
       this.place(car);
     });
     this.tunnelMinGap = Infinity;
@@ -470,6 +611,7 @@ export class SimulationEngine {
     car.serviceBooked = false;
     car.firmware = BASE_FIRMWARE;
     car.uds = [];
+    car.diag = newDiagState();
     if (car.role !== "charger") this.release(car);
   }
 
@@ -486,13 +628,90 @@ export class SimulationEngine {
     if (car.dtcs.includes(dtc) || !DTC_CATALOG[dtc].powertrains.includes(car.spec.powertrain))
       return;
     if (dtc === "P0118") car.driftFrom ??= this.timeS;
-    else if (dtc === "U0100") car.attackFor ??= 0;
-    else this.storeFault(car, dtc);
+    else if (dtc === "U0100") {
+      if (car.attackFor === null) this.beginAttack(car, "flood");
+    } else this.storeFault(car, dtc);
+  }
+
+  private beginAttack(car: Car, kind: AttackKind) {
+    car.attackFor = 0;
+    car.attackKind = kind;
+    car.attackRestored = false;
+  }
+
+  private attack(car: Car, kind: AttackKind) {
+    if (car.attackFor !== null) return;
+    if (kind === "flood" && car.firmware === OTA_TARGET_VERSION) {
+      this.event("security", car, "Flood attempt dropped by the patched gateway");
+      return;
+    }
+    this.beginAttack(car, kind);
+    this.event("security", car, `Exercise started: ${ATTACKS[kind].label.toLowerCase()}`);
+  }
+
+  /** Cuts the car's messages off from its domains and tells nearby cars to ignore it. */
+  private quarantine(car: Car) {
+    car.quarantined = true;
+    const peers = this.peersOf(car);
+    for (const peer of peers) peer.peerAlerts++;
+    this.event(
+      "security",
+      car,
+      car.attackKind === "flood"
+        ? "Gateway firewall is rejecting spoofed 0x0C0 frames"
+        : `Isolated. Gateway is blocking the ${ATTACKS[car.attackKind].label.toLowerCase()} source.`,
+    );
+    this.event(
+      "v2v",
+      car,
+      `Quarantine broadcast: ${peers.length} nearby ${peers.length === 1 ? "car ignores" : "cars ignore"} its messages`,
+    );
+  }
+
+  private diagnose(car: Car, bytes: number[]) {
+    if (this.edgeOf(car).tunnel) {
+      this.event("info", car, "Remote diagnostics unavailable: no cloud link");
+      return;
+    }
+    if (car.diagLockedUntil > 0 && this.timeS >= car.diagLockedUntil) {
+      car.diagLockedUntil = 0;
+      car.diag = { ...car.diag, failures: 0 };
+    }
+    const ev = car.spec.powertrain === "EV";
+    const { response, state } = respondUds(
+      bytes,
+      {
+        vin: car.spec.vin,
+        firmware: car.firmware,
+        gear: car.gear,
+        speedKph: car.speed * 3.6,
+        dtcs: car.dtcs,
+        socPct: ev ? car.socPct : null,
+        batteryTempC: car.batteryTempC,
+        coolantTempC: car.coolantTempC,
+        odometerKm: car.odometerKm,
+      },
+      car.diag,
+      crypto.getRandomValues(new Uint32Array(1))[0]!,
+    );
+    car.diag = state;
+    const t = this.timeS * 1000;
+    car.uds.push({ t, dir: "req", bytes }, { t: t + 8, dir: "res", bytes: response });
+    if (response[0] === 0x7f && response[2] === 0x35) {
+      this.event("security", car, "Diagnostic unlock failed: wrong key");
+      if (state.failures >= 3) {
+        car.diagLockedUntil = this.timeS + DIAG_LOCKOUT_S;
+        this.event("security", car, `Diagnostic access locked for ${DIAG_LOCKOUT_S} seconds`);
+      }
+    } else if (response[0] === 0x67 && response[1] === 0x02)
+      this.event("security", car, "Diagnostic access unlocked");
+    else if (response[0] === 0x51) this.event("info", car, "Gateway restarted by the tester");
   }
 
   private storeFault(car: Car, dtc: DtcCode) {
     car.dtcs.push(dtc);
     car.uds.push(...readDtcExchange(car.dtcs, this.timeS * 1000));
+    this.capture(car, `${dtc}: ${DTC_CATALOG[dtc].title}`);
     this.emit({
       type: "incident",
       incident: {
@@ -513,15 +732,16 @@ export class SimulationEngine {
     if (dtc === "P0118") {
       car.driftFrom = null;
       car.wear.coolingValve = 0.02;
+      car.wearPredicted = false;
     }
     if (!car.dtcs.includes(dtc)) return;
     car.dtcs = car.dtcs.filter((d) => d !== dtc);
     this.emit({ type: "incident_resolved", vehicleId: car.spec.id, dtc });
   }
 
-  private refuseFlash(car: Car) {
+  private refuseFlash(car: Car, reason: string) {
     car.uds.push(...refusedFlashExchange(this.timeS * 1000));
-    this.event("ota", car, "Update refused: NRC 0x22, vehicle is not in Park");
+    this.event("ota", car, `Update refused: NRC 0x22, ${reason}`);
     if (this.scenario?.vehicleId === car.spec.id) this.completeStep("can_spoof", "refused");
   }
 
@@ -529,8 +749,14 @@ export class SimulationEngine {
     const car = this.byId.get(c.vehicleId);
     if (!car) return;
     // The ECU applies the interlock itself, in case the car moved after the API approved.
-    if (!checkFlashSafeState({ gear: car.gear, speedKph: car.speed * 3.6 }).safe) {
-      this.refuseFlash(car);
+    const check = checkFlashPreconditions({
+      gear: car.gear,
+      speedKph: car.speed * 3.6,
+      powertrain: car.spec.powertrain,
+      socPct: car.socPct,
+    });
+    if (!check.safe) {
+      this.refuseFlash(car, check.reason);
       return;
     }
     car.flashing = true;
@@ -553,15 +779,22 @@ export class SimulationEngine {
 
   step() {
     this.timeS += STEP_S;
+    this.stepCount++;
     this.spawnBackgroundActivity();
     const lanes = this.indexLanes();
     for (const car of this.cars) this.plan(car, lanes);
-    for (const car of this.cars) {
+    this.cars.forEach((car, i) => {
       this.move(car);
       this.updatePhysics(car);
       this.updateFaults(car);
+      this.scanBus(car);
       this.updateTelemetry(car);
-    }
+      this.record(car);
+      // Once a second per car, spread over the steps.
+      if (this.stepCount % 5 === i % 5) this.checkGeofences(car);
+    });
+    this.updateAlerts();
+    this.updateCorridors();
     this.updateTunnelScenario();
     this.updateRollout();
     this.sampleWave();
@@ -665,10 +898,13 @@ export class SimulationEngine {
     }
 
     let accel = idm(car.speed, target, gap, leadSpeed);
+    // Zone limits slow the car gently; following distance and signals still brake harder if needed.
+    if (car.speedAssist && car.zoneLimitMps !== null && car.zoneLimitMps < target)
+      accel = Math.min(accel, Math.max(-2.5, idm(car.speed, car.zoneLimitMps, Infinity, 0)));
 
     const nodeId = step.dir === 1 ? edge.b : edge.a;
     if (this.network.nodes[nodeId]!.signal && toEnd < 260) {
-      const light = signalFor(this.network, nodeId, endHeading, this.timeS);
+      const light = signalFor(this.network, nodeId, endHeading, this.timeS, this.priority);
       const canStop = toEnd > car.speed ** 2 / (2 * 4.5);
       if (!light.green && canStop) {
         car.signalNode = nodeId;
@@ -768,6 +1004,10 @@ export class SimulationEngine {
         car.wear.coolingValve,
         HEALTHY_VALVE_WEAR + progress * (FAILED_VALVE_WEAR - HEALTHY_VALVE_WEAR),
       );
+      if (car.wear.coolingValve > 0.5 && !car.wearPredicted && !car.dtcs.includes("P0118")) {
+        car.wearPredicted = true;
+        this.event("service", car, "Cooling valve is wearing far faster than normal. Failure predicted.");
+      }
       if (car.wear.coolingValve > 0.82 && !car.dtcs.includes("P0118")) {
         this.storeFault(car, "P0118");
         if (car.role === "driver") this.completeStep("cooling_drift", "fault");
@@ -777,18 +1017,174 @@ export class SimulationEngine {
       car.attackFor += STEP_S;
       if (!car.dtcs.includes("U0100") && this.bus(car).loadPct > GATEWAY_FLOOD_LOAD_PCT) {
         this.storeFault(car, "U0100");
-        car.quarantined = true;
-        const peers = this.peersOf(car);
-        for (const peer of peers) peer.peerAlerts++;
-        this.event("security", car, "Gateway firewall is rejecting spoofed 0x0C0 frames");
-        this.event(
-          "v2v",
-          car,
-          `Quarantine broadcast: ${peers.length} nearby ${peers.length === 1 ? "car ignores" : "cars ignore"} its messages`,
-        );
+        this.quarantine(car);
         if (this.scenario?.vehicleId === car.spec.id) this.completeStep("can_spoof", "quarantine");
       }
     }
+  }
+
+  // --- Security, zones, corridors and the recorder ---------------------------
+
+  /** Every frame on the bus in the last window, at real cycle times, plus anything injected. */
+  private captureWindow(car: Car, windowMs: number): CanFrame[] {
+    const now = Math.round(this.timeS * 1000);
+    const signals = this.signals(car);
+    const frames = CAN_MESSAGES.flatMap((m) => {
+      const last = Math.floor(now / m.cycleMs);
+      const first = Math.floor((now - windowMs) / m.cycleMs) + 1;
+      return Array.from({ length: last - first + 1 }, (_, i) => {
+        const tick = first + i;
+        return encodeFrame(m.id, signals, Math.max(0, tick * m.cycleMs), tick & 15);
+      });
+    });
+    const injected = Math.round((this.bus(car).injected * windowMs) / 1000);
+    for (let i = 0; i < injected; i++)
+      frames.push(this.injectedFrame(car, Math.max(0, now - (i * windowMs) / injected)));
+    return frames;
+  }
+
+  /** Attack frames use Math.random, so running one never changes how traffic unfolds. */
+  private injectedFrame(car: Car, t: number) {
+    if (car.attackKind === "fuzz") return fuzzFrame(t, Math.random);
+    return car.attackKind === "replay" ? replayFrame(t) : spoofEngineFrame(t, Math.random());
+  }
+
+  /** Runs on every car in turn. It is never told which ones are under attack. */
+  private scanBus(car: Car) {
+    if (this.timeS < car.nextIdsScan) return;
+    car.nextIdsScan = this.timeS + (car.spec.id === this.watched ? 1 : IDS_SWEEP_S);
+    const findings = detectIntrusions(this.captureWindow(car, IDS_WINDOW_MS), IDS_WINDOW_MS);
+    const kind = classifyIntrusion(findings);
+    if (!kind) return;
+    const active = this.alerts.find((a) => a.vehicleId === car.spec.id && a.status !== "closed");
+    if (active) {
+      active.findings = findings;
+      active.kind = kind;
+      return;
+    }
+    this.alerts.unshift({
+      id: crypto.randomUUID(),
+      vehicleId: car.spec.id,
+      kind,
+      status: "open",
+      findings,
+      firstS: this.timeS,
+      closedS: null,
+      detectedInS: car.attackRestored ? null : car.attackFor,
+      containedInS: null,
+      blockedFrames: 0,
+    });
+    this.alerts.length = Math.min(this.alerts.length, MAX_ALERTS);
+    this.capture(car, `Intrusion: ${ATTACKS[kind].label.toLowerCase()}`);
+    this.event("security", car, `Intrusion detected: ${ATTACKS[kind].label.toLowerCase()}`);
+  }
+
+  private updateAlerts() {
+    for (const alert of this.alerts) {
+      if (alert.status === "closed") continue;
+      const car = this.byId.get(alert.vehicleId)!;
+      if (car.attackFor === null) {
+        alert.status = "closed";
+        alert.closedS = this.timeS;
+      } else if (car.quarantined) {
+        if (alert.status === "open" && !car.attackRestored)
+          alert.containedInS = this.timeS - alert.firstS;
+        alert.status = "contained";
+        alert.blockedFrames += this.bus(car).injected * STEP_S;
+      }
+    }
+  }
+
+  private checkGeofences(car: Car) {
+    const zones = this.zonesByCell.get(pointToCell(car, H3_RES.street)) ?? [];
+    for (const id of car.zoneVisits.keys())
+      if (!zones.some((z) => z.id === id)) car.zoneVisits.delete(id);
+    car.zoneLimitMps = null;
+    for (const zone of zones) {
+      if (zone.limitKph !== null)
+        car.zoneLimitMps = Math.min(car.zoneLimitMps ?? Infinity, zone.limitKph / 3.6);
+      let visit = car.zoneVisits.get(zone.id);
+      if (!visit) {
+        visit = { since: this.timeS, reported: false };
+        car.zoneVisits.set(zone.id, visit);
+      }
+      if (visit.reported || this.timeS - visit.since < ZONE_GRACE_S) continue;
+      const detail = geofenceViolation(zone, {
+        powertrain: car.spec.powertrain,
+        speedKph: car.speed * 3.6,
+      });
+      if (!detail) continue;
+      visit.reported = true;
+      const known = this.violations.find(
+        (v) => v.geofenceId === zone.id && v.vehicleId === car.spec.id,
+      );
+      this.violations = [
+        {
+          id: `${zone.id}:${car.spec.id}`,
+          geofenceId: zone.id,
+          vehicleId: car.spec.id,
+          detail,
+          timeS: this.timeS,
+          count: (known?.count ?? 0) + 1,
+        },
+        ...this.violations.filter((v) => v !== known),
+      ].slice(0, MAX_VIOLATIONS);
+      if (car.spec.id === this.watched) this.event("v2n", car, `${zone.name}: ${detail}`);
+    }
+  }
+
+  private updateCorridors() {
+    for (const state of this.corridors) {
+      const { edges } = this.network.corridors.find((c) => c.id === state.id)!;
+      const cars = this.cars.filter((c) => !c.pulledOver && edges.includes(this.edgeOf(c).id));
+      state.vehicles = cars.length;
+      state.waiting = cars.filter((c) => c.signalNode !== null && c.speed < 1).length;
+      if (cars.length > 0) {
+        const mean = (cars.reduce((sum, c) => sum + c.speed, 0) / cars.length) * 3.6;
+        state.meanKph =
+          state.meanKph === null
+            ? mean
+            : state.meanKph + (mean - state.meanKph) * (STEP_S / CORRIDOR_AVERAGE_S);
+      }
+      if (this.stepCount % 5 !== 0) continue;
+      state.hazards = this.hazards.filter((h) => {
+        const at = fromLatLng(h.lat, h.lng);
+        return edges.some((id) =>
+          this.network.edges[id]!.points.some((p) => Math.hypot(p.x - at.x, p.y - at.y) < 120),
+        );
+      }).length;
+    }
+  }
+
+  private record(car: Car) {
+    car.history.push({
+      t: this.timeS,
+      x: car.x,
+      y: car.y,
+      speedKph: car.speed * 3.6,
+      accel: car.accel,
+      steeringDeg: car.steeringDeg,
+      brakePct: clamp(-car.accel * 14, 0, 100),
+      busLoadPct: this.bus(car).loadPct,
+    });
+    const limit = (BLACK_BOX_BEFORE_S + BLACK_BOX_AFTER_S) / STEP_S;
+    if (car.history.length > limit) car.history.shift();
+    if (!car.capture || this.timeS < car.capture.triggerS + BLACK_BOX_AFTER_S) return;
+    this.emit({
+      type: "recording",
+      recording: {
+        id: crypto.randomUUID(),
+        vehicleId: car.spec.id,
+        ...car.capture,
+        samples: [...car.history],
+      },
+    });
+    car.capture = null;
+  }
+
+  /** Keeps the first trigger: later ones inside the same window are part of the same event. */
+  private capture(car: Car, reason: string) {
+    car.capture ??= { reason, triggerS: this.timeS };
   }
 
   private updateTelemetry(car: Car) {
@@ -931,6 +1327,7 @@ export class SimulationEngine {
     if (leadInside && !done.has("brake") && lead.s > tunnel.length * 0.5) {
       this.completeStep("tunnel", "brake");
       lead.emergencyUntil = this.timeS + 6;
+      this.capture(lead, "Emergency brake in the tunnel");
       const trailing = this.peersOf(lead).filter((c) => c.role === "tunnel_convoy");
       for (const car of trailing) {
         car.cautionUntil = this.timeS + 7;
@@ -967,8 +1364,10 @@ export class SimulationEngine {
       if (car.flashing && k >= 0.5) {
         car.flashing = false;
         car.firmware = r.version;
-        car.attackFor = null;
-        car.quarantined = false;
+        if (car.attackKind === "flood") {
+          car.attackFor = null;
+          car.quarantined = false;
+        }
         car.uds.push(...completedFlashExchange(this.timeS * 1000));
         this.clearFault(car, "U0100");
         this.event("ota", car, `Running ${r.version}. Bus load normal, trust restored.`);
@@ -1016,8 +1415,11 @@ export class SimulationEngine {
   private ratio = (car: Car) => clamp(Math.floor((car.speed * 3.6) / 17) + 1, 1, 8);
 
   private bus(car: Car) {
-    const flood = car.attackFor === null ? 0 : FLOOD_FPS * Math.min(1, car.attackFor / 2);
-    return { ...busStats(flood), flood };
+    const injected =
+      car.attackFor === null
+        ? 0
+        : ATTACKS[car.attackKind].framesPerSec * Math.min(1, car.attackFor / 2);
+    return { ...busStats(injected), injected };
   }
 
   private isStreaming = (car: Car) =>
@@ -1091,7 +1493,8 @@ export class SimulationEngine {
     const car = this.watched ? this.byId.get(this.watched) : undefined;
     if (!car) return;
     const wheel = car.speed * 3.6;
-    const { loadPct, flood } = this.bus(car);
+    const { loadPct, injected } = this.bus(car);
+    const flood = car.attackKind === "flood" ? injected : 0;
     const n = 8;
     for (let i = 1; i <= n; i++) {
       const k = i / n;
@@ -1125,8 +1528,10 @@ export class SimulationEngine {
         Math.round(now / m.cycleMs) & 15,
       ),
     );
-    for (let i = 0; i < Math.ceil((bus.flood / FLOOD_FPS) * 9); i++)
-      frames.push(spoofEngineFrame(Math.max(0, now - i * 11), this.random()));
+    const shown = car.attackKind === "flood" ? 9 : 3;
+    const strength = bus.injected / ATTACKS[car.attackKind].framesPerSec;
+    for (let i = 0; i < Math.ceil(strength * shown); i++)
+      frames.push(this.injectedFrame(car, Math.max(0, now - i * 11)));
     frames.sort((a, b) => b.t - a.t);
 
     // Only frames the gateway authenticates reach the normalised signal tree.
@@ -1156,7 +1561,7 @@ export class SimulationEngine {
       wear: { ...car.wear },
       odometerKm: car.odometerKm,
       framesPerSec: bus.framesPerSec,
-      blockedFramesPerSec: car.quarantined ? Math.round(bus.flood) : 0,
+      blockedFramesPerSec: car.quarantined ? Math.round(bus.injected) : 0,
       v2vPeers: this.peersOf(car).length,
       peerAlerts: car.peerAlerts,
       service: car.serviceBooked ? "booked" : "none",
@@ -1190,6 +1595,9 @@ export class SimulationEngine {
         batteryTempC: car.batteryTempC,
         busLoadPct: this.bus(car).loadPct,
         firmware: car.firmware,
+        wear: { ...car.wear },
+        odometerKm: car.odometerKm,
+        socPct: car.socPct,
       };
     });
     const r = this.rollout;
@@ -1216,6 +1624,13 @@ export class SimulationEngine {
         streaming: vehicles.filter((v) => v.tier === "streaming").length,
         heartbeatBytes: HEARTBEAT_BYTES,
       },
+      geofences: this.geofences.map((zone) => ({
+        ...zone,
+        inside: this.cars.filter((c) => c.zoneVisits.has(zone.id)).length,
+      })),
+      violations: [...this.violations],
+      corridors: this.corridors.map((c) => ({ ...c })),
+      alerts: this.alerts.map((a) => ({ ...a })),
     };
   }
 }

@@ -2,24 +2,62 @@
 
 A software-only connected-vehicle digital twin: a fleet operations console and a driver app on top of one live simulation. Open the app and use the Demo Director bar at the bottom to run a scenario:
 
-- **CAN spoof attack**: an unknown node floods `0x0C0`, the gateway quarantines the car (U0100), a moving OTA is refused with UDS NRC `0x22`, and a canary rollout patches the zone once the car is in Park.
+- **CAN spoof attack**: an unknown node floods `0x0C0`, the gateway quarantines the car (U0100), a moving OTA is refused with UDS NRC `0x22`, the release is signed off, and a canary rollout patches the zone once the car is in Park.
 - **Cooling valve drift**: P0118 drops the driver's health score; they reserve the VIN-matched part, book a garage and recover.
 - **Tunnel dead zone**: a platoon loses the cloud, brakes over V2V, buffers its telemetry and syncs it at the exit.
+
+Fleet Command also has:
+
+- **Security**: an intrusion detection system that reads only CAN frames. Run a flood, fuzzing or replay exercise on the selected car, isolate it, then evict the node or patch it.
+- **Zones**: speed and low emission geofences drawn on the map, and signal priority for two V2X corridors with the average speed before and after.
+- **Upkeep**: parts due in the next 90 days. Each car's Forecast tab adds its own ranges and, for electric cars, battery cell balance.
+- **Releases**: two different people must sign a release before it can be deployed. The record can be exported.
+- **Terminal and Black box** (in the vehicle inspector): send UDS requests to the gateway, and replay the 30 seconds before and 10 seconds after a fault, intrusion or emergency stop.
+
+## Vehicle SOC
+
+`apps/soc` is a separate app for the security team. It shows the alerts from every open copy of the vehicle app and can act on the cars.
+
+- **Alerts**: a queue with filters and owners. Each alert has its CAN evidence, a timeline, a response playbook, similar alerts and an incident report to export.
+- **Response**: an analyst gives a reason and isolates the car or evicts the rogue node. The action counts as done only when the car reports the new state. A flood exploits old firmware, so that car has to be patched from the vehicle app instead of evicted.
+- **Risk, threat matrix and audit log**: a 0 to 100 score per car, the Auto-ISAC matrix with what is and is not monitored, and a record of everything people did.
+
+| Role | Can do |
+| --- | --- |
+| Viewer | Read alerts, vehicles and the threat matrix |
+| Analyst | Also investigate, export reports and respond |
+| Lead | Also assign alerts to others, resolve them and read the audit log |
+| Admin | Also give people roles |
+
+A new account sees nothing until an admin gives it a role. To set up the first admin:
+
+1. Set `SOC_ORIGIN=http://localhost:3002` in `apps/server/.env` and restart the server.
+2. Open http://localhost:3002/soc and create your account.
+3. Set `SOC_ADMIN_EMAIL` to that address in the same file and restart again. Emails are not verified, so always create the account **before** setting this.
+
+How the two apps connect: while a car is under attack, the vehicle app reports it through `security.sync` every 3 seconds, and the reply carries any commands from the SOC. The vehicle app must stay open for a command to reach its car. After 20 seconds without a report the SOC shows "No contact", and an unconfirmed command expires after 60 seconds.
+
+Resetting the demo does not erase SOC history.
 
 ## How it fits together
 
 | Where | What |
 | --- | --- |
-| `packages/voc-core` | Shared domain rules: CAN frames, VSS paths, DTC catalog, UDS and flash interlock, H3 fleet, V2X, OTA and service logic |
+| `packages/voc-core` | Shared domain rules: CAN frames, VSS paths, DTC catalog, UDS server and flash interlock, intrusion rules, geofences, wear forecasts, H3 fleet, V2X, OTA sign-off and service logic |
 | `apps/web/src/workers/simulation.worker.ts` | Runs the simulation in the browser; the engine is in `apps/web/src/simulation` |
 | `apps/web/src/components/{map,twin,voc,driver}` | H3 map, 3D X-ray twin, Fleet Command and Driver Companion |
-| `packages/api/src/routers` | tRPC `fleet`, `vehicle`, `ota` and `service` procedures |
-| `packages/db/src/schema/voc.ts` | Incidents, rollouts, garage orders, health passports and hazard zones |
+| `apps/soc` | The SOC app, served under `/soc` |
+| `packages/api/src/routers` | tRPC `fleet`, `vehicle`, `ota`, `geofence`, `service`, `security` and `soc` procedures |
+| `packages/db/src/schema/voc.ts` | Incidents, rollouts, release sign-offs, geofences, garage orders, health passports and hazard zones |
+| `packages/db/src/schema/soc.ts` | SOC roles, alerts, response actions and the event log |
 
 `apps/web` and `apps/server` deploy to Vercel Serverless, so **never add simulation loops or raw WebSocket servers to `apps/server`**. The server only handles request-sized reads and writes.
 
 - The app works without the backend, but history, bookings and passports need it.
-- VOC procedures need no sign-in. Rows are scoped by a random demo session ID stored in the browser. Add authentication and rate limiting before exposing this beyond a demo.
+- Vehicle app procedures need no sign-in. Only the SOC does. Rows are scoped by a random demo session ID stored in the browser. Add authentication and rate limiting before exposing this beyond a demo.
+- Black box recordings live in the browser's memory and are lost on reload. Security alerts are too in the vehicle app, but the SOC keeps its own copy.
+- Anyone who can open the vehicle app can send alerts to the SOC, up to 200 per demo session.
+- Release sign-off is modelled on UNECE R156 and is not a compliance tool. Approver names are typed in and not verified.
 - The fleet, street network, garages, prices and savings are simulated. 72 cars run full physics; the other 2.4 million are statistical.
 
 ## Stack
@@ -112,7 +150,7 @@ Run standalone Node/Bun tools that use Varlock from the owning app directory so 
 
 ### Vercel Services
 
-- Target: web + server
+- Target: web + soc + server. The SOC is served at `/soc` on the web app's address.
 - Config: `vercel.json`
 - Link the project first: pnpm run deploy:setup
 - Local Vercel dev: pnpm run dev:vercel
@@ -134,6 +172,7 @@ For more details, see the guide on [Deploying to Vercel](https://www.better-t-st
 vehicle-monitoring/
 ├── apps/
 │   ├── web/         # Frontend application (Next.js)
+│   ├── soc/         # Security operations app (Next.js)
 │   └── server/      # Backend API (Fastify, TRPC)
 ├── packages/
 │   ├── ui/          # Shared shadcn/ui components and styles
@@ -148,6 +187,7 @@ vehicle-monitoring/
 - `pnpm run dev`: Start all applications in development mode
 - `pnpm run build`: Build all applications
 - `pnpm run dev:web`: Start only the web application
+- `pnpm run dev:soc`: Start only the SOC
 - `pnpm run dev:server`: Start only the server
 - `pnpm run test`: Run unit and API tests (no database needed)
 - `pnpm run check-types`: Check TypeScript types across all apps

@@ -1,0 +1,1643 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "19874882-7577-4d96-8525-86de1bb19fee",
+  "prevIds": [
+    "d741e61e-5d05-4a05-9b56-7ed03166477d"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_enum",
+      "statementTarget": [
+        "enum",
+        "public",
+        "attack_kind"
+      ],
+      "writes": [
+        "s|enum|public.attack_kind",
+        "n|enum|public.attack_kind",
+        "e|enum|public.attack_kind",
+        "n|type|public.attack_kind"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_enum",
+      "statementTarget": [
+        "enum",
+        "public",
+        "soc_case_status"
+      ],
+      "writes": [
+        "s|enum|public.soc_case_status",
+        "n|enum|public.soc_case_status",
+        "e|enum|public.soc_case_status",
+        "n|type|public.soc_case_status"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_enum",
+      "statementTarget": [
+        "enum",
+        "public",
+        "soc_resolution"
+      ],
+      "writes": [
+        "s|enum|public.soc_resolution",
+        "n|enum|public.soc_resolution",
+        "e|enum|public.soc_resolution",
+        "n|type|public.soc_resolution"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_enum",
+      "statementTarget": [
+        "enum",
+        "public",
+        "soc_action_type"
+      ],
+      "writes": [
+        "s|enum|public.soc_action_type",
+        "n|enum|public.soc_action_type",
+        "e|enum|public.soc_action_type",
+        "n|type|public.soc_action_type"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_enum",
+      "statementTarget": [
+        "enum",
+        "public",
+        "soc_action_status"
+      ],
+      "writes": [
+        "s|enum|public.soc_action_status",
+        "n|enum|public.soc_action_status",
+        "e|enum|public.soc_action_status",
+        "n|type|public.soc_action_status"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_enum",
+      "statementTarget": [
+        "enum",
+        "public",
+        "soc_role"
+      ],
+      "writes": [
+        "s|enum|public.soc_role",
+        "n|enum|public.soc_role",
+        "e|enum|public.soc_role",
+        "n|type|public.soc_role"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_enum",
+      "statementTarget": [
+        "enum",
+        "public",
+        "soc_severity"
+      ],
+      "writes": [
+        "s|enum|public.soc_severity",
+        "n|enum|public.soc_severity",
+        "e|enum|public.soc_severity",
+        "n|type|public.soc_severity"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_enum",
+      "statementTarget": [
+        "enum",
+        "public",
+        "soc_vehicle_state"
+      ],
+      "writes": [
+        "s|enum|public.soc_vehicle_state",
+        "n|enum|public.soc_vehicle_state",
+        "e|enum|public.soc_vehicle_state",
+        "n|type|public.soc_vehicle_state"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "soc_actions"
+      ],
+      "writes": [
+        "s|tbl|public.soc_actions",
+        "n|tbl|public.soc_actions",
+        "e|tbl|public.soc_actions",
+        "n|rel|public.soc_actions",
+        "n|type|public.soc_actions",
+        "n|rel|public.soc_actions_pkey"
+      ],
+      "reads": [
+        "n|sch|public",
+        "n|enum|public.soc_action_type",
+        "n|enum|public.soc_action_status"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "soc_alerts"
+      ],
+      "writes": [
+        "s|tbl|public.soc_alerts",
+        "n|tbl|public.soc_alerts",
+        "e|tbl|public.soc_alerts",
+        "n|rel|public.soc_alerts",
+        "n|type|public.soc_alerts",
+        "n|rel|public.soc_alerts_pkey"
+      ],
+      "reads": [
+        "n|sch|public",
+        "n|enum|public.attack_kind",
+        "n|enum|public.soc_severity",
+        "n|enum|public.soc_vehicle_state",
+        "n|enum|public.soc_case_status",
+        "n|enum|public.soc_resolution"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "soc_events"
+      ],
+      "writes": [
+        "s|tbl|public.soc_events",
+        "n|tbl|public.soc_events",
+        "e|tbl|public.soc_events",
+        "n|rel|public.soc_events",
+        "n|type|public.soc_events",
+        "n|rel|public.soc_events_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "soc_members"
+      ],
+      "writes": [
+        "s|tbl|public.soc_members",
+        "n|tbl|public.soc_members",
+        "e|tbl|public.soc_members",
+        "n|rel|public.soc_members",
+        "n|type|public.soc_members",
+        "n|rel|public.soc_members_pkey"
+      ],
+      "reads": [
+        "n|sch|public",
+        "n|enum|public.soc_role"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "soc_actions",
+        "soc_actions_alert_idx"
+      ],
+      "writes": [
+        "s|idx|public.soc_actions_alert_idx",
+        "n|idx|public.soc_actions_alert_idx",
+        "e|idx|public.soc_actions_alert_idx",
+        "n|rel|public.soc_actions_alert_idx"
+      ],
+      "reads": [
+        "n|tbl|public.soc_actions",
+        "n|sch|public",
+        "n|col|public.soc_actions.alert_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "soc_actions",
+        "soc_actions_pending_unique"
+      ],
+      "writes": [
+        "s|idx|public.soc_actions_pending_unique",
+        "n|idx|public.soc_actions_pending_unique",
+        "e|idx|public.soc_actions_pending_unique",
+        "n|rel|public.soc_actions_pending_unique"
+      ],
+      "reads": [
+        "n|tbl|public.soc_actions",
+        "n|sch|public",
+        "n|col|public.soc_actions.alert_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "soc_alerts",
+        "soc_alerts_source_unique"
+      ],
+      "writes": [
+        "s|idx|public.soc_alerts_source_unique",
+        "n|idx|public.soc_alerts_source_unique",
+        "e|idx|public.soc_alerts_source_unique",
+        "n|rel|public.soc_alerts_source_unique"
+      ],
+      "reads": [
+        "n|tbl|public.soc_alerts",
+        "n|sch|public",
+        "n|col|public.soc_alerts.demo_session_id",
+        "n|col|public.soc_alerts.source_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "soc_alerts",
+        "soc_alerts_detected_idx"
+      ],
+      "writes": [
+        "s|idx|public.soc_alerts_detected_idx",
+        "n|idx|public.soc_alerts_detected_idx",
+        "e|idx|public.soc_alerts_detected_idx",
+        "n|rel|public.soc_alerts_detected_idx"
+      ],
+      "reads": [
+        "n|tbl|public.soc_alerts",
+        "n|sch|public",
+        "n|col|public.soc_alerts.detected_at"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "soc_alerts",
+        "soc_alerts_vehicle_idx"
+      ],
+      "writes": [
+        "s|idx|public.soc_alerts_vehicle_idx",
+        "n|idx|public.soc_alerts_vehicle_idx",
+        "e|idx|public.soc_alerts_vehicle_idx",
+        "n|rel|public.soc_alerts_vehicle_idx"
+      ],
+      "reads": [
+        "n|tbl|public.soc_alerts",
+        "n|sch|public",
+        "n|col|public.soc_alerts.vehicle_id",
+        "n|col|public.soc_alerts.detected_at"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "soc_events",
+        "soc_events_alert_idx"
+      ],
+      "writes": [
+        "s|idx|public.soc_events_alert_idx",
+        "n|idx|public.soc_events_alert_idx",
+        "e|idx|public.soc_events_alert_idx",
+        "n|rel|public.soc_events_alert_idx"
+      ],
+      "reads": [
+        "n|tbl|public.soc_events",
+        "n|sch|public",
+        "n|col|public.soc_events.alert_id",
+        "n|col|public.soc_events.created_at"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "soc_events",
+        "soc_events_created_idx"
+      ],
+      "writes": [
+        "s|idx|public.soc_events_created_idx",
+        "n|idx|public.soc_events_created_idx",
+        "e|idx|public.soc_events_created_idx",
+        "n|rel|public.soc_events_created_idx"
+      ],
+      "reads": [
+        "n|tbl|public.soc_events",
+        "n|sch|public",
+        "n|col|public.soc_events.created_at"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "soc_actions"
+      ],
+      "writes": [
+        "s|fk|public.soc_actions.soc_actions_alert_id_soc_alerts_id_fkey",
+        "n|fk|public.soc_actions.soc_actions_alert_id_soc_alerts_id_fkey",
+        "e|fk|public.soc_actions.soc_actions_alert_id_soc_alerts_id_fkey",
+        "n|con|public.soc_actions.soc_actions_alert_id_soc_alerts_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.soc_actions",
+        "n|sch|public",
+        "n|tbl|public.soc_alerts",
+        "n|sch|public",
+        "n|col|public.soc_actions.alert_id",
+        "n|col|public.soc_alerts.id",
+        "e|uniqueness|public.soc_alerts.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "soc_actions"
+      ],
+      "writes": [
+        "s|fk|public.soc_actions.soc_actions_requested_by_user_id_fkey",
+        "n|fk|public.soc_actions.soc_actions_requested_by_user_id_fkey",
+        "e|fk|public.soc_actions.soc_actions_requested_by_user_id_fkey",
+        "n|con|public.soc_actions.soc_actions_requested_by_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.soc_actions",
+        "n|sch|public",
+        "n|tbl|public.user",
+        "n|sch|public",
+        "n|col|public.soc_actions.requested_by",
+        "n|col|public.user.id",
+        "e|uniqueness|public.user.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "soc_alerts"
+      ],
+      "writes": [
+        "s|fk|public.soc_alerts.soc_alerts_vehicle_id_vehicles_id_fkey",
+        "n|fk|public.soc_alerts.soc_alerts_vehicle_id_vehicles_id_fkey",
+        "e|fk|public.soc_alerts.soc_alerts_vehicle_id_vehicles_id_fkey",
+        "n|con|public.soc_alerts.soc_alerts_vehicle_id_vehicles_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.soc_alerts",
+        "n|sch|public",
+        "n|tbl|public.vehicles",
+        "n|sch|public",
+        "n|col|public.soc_alerts.vehicle_id",
+        "n|col|public.vehicles.id",
+        "e|uniqueness|public.vehicles.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "soc_alerts"
+      ],
+      "writes": [
+        "s|fk|public.soc_alerts.soc_alerts_assignee_id_user_id_fkey",
+        "n|fk|public.soc_alerts.soc_alerts_assignee_id_user_id_fkey",
+        "e|fk|public.soc_alerts.soc_alerts_assignee_id_user_id_fkey",
+        "n|con|public.soc_alerts.soc_alerts_assignee_id_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.soc_alerts",
+        "n|sch|public",
+        "n|tbl|public.user",
+        "n|sch|public",
+        "n|col|public.soc_alerts.assignee_id",
+        "n|col|public.user.id",
+        "e|uniqueness|public.user.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "soc_events"
+      ],
+      "writes": [
+        "s|fk|public.soc_events.soc_events_alert_id_soc_alerts_id_fkey",
+        "n|fk|public.soc_events.soc_events_alert_id_soc_alerts_id_fkey",
+        "e|fk|public.soc_events.soc_events_alert_id_soc_alerts_id_fkey",
+        "n|con|public.soc_events.soc_events_alert_id_soc_alerts_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.soc_events",
+        "n|sch|public",
+        "n|tbl|public.soc_alerts",
+        "n|sch|public",
+        "n|col|public.soc_events.alert_id",
+        "n|col|public.soc_alerts.id",
+        "e|uniqueness|public.soc_alerts.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "soc_events"
+      ],
+      "writes": [
+        "s|fk|public.soc_events.soc_events_actor_id_user_id_fkey",
+        "n|fk|public.soc_events.soc_events_actor_id_user_id_fkey",
+        "e|fk|public.soc_events.soc_events_actor_id_user_id_fkey",
+        "n|con|public.soc_events.soc_events_actor_id_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.soc_events",
+        "n|sch|public",
+        "n|tbl|public.user",
+        "n|sch|public",
+        "n|col|public.soc_events.actor_id",
+        "n|col|public.user.id",
+        "e|uniqueness|public.user.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "soc_members"
+      ],
+      "writes": [
+        "s|fk|public.soc_members.soc_members_user_id_user_id_fkey",
+        "n|fk|public.soc_members.soc_members_user_id_user_id_fkey",
+        "e|fk|public.soc_members.soc_members_user_id_user_id_fkey",
+        "n|con|public.soc_members.soc_members_user_id_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.soc_members",
+        "n|sch|public",
+        "n|tbl|public.user",
+        "n|sch|public",
+        "n|col|public.soc_members.user_id",
+        "n|col|public.user.id",
+        "e|uniqueness|public.user.id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "soc_actions",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "soc_alerts",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "soc_events",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "soc_members",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "attack_kind",
+        "values": [
+          "flood",
+          "fuzz",
+          "replay"
+        ],
+        "entityType": "enums"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "soc_case_status",
+        "values": [
+          "new",
+          "investigating",
+          "resolved"
+        ],
+        "entityType": "enums"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "soc_resolution",
+        "values": [
+          "true_positive",
+          "exercise",
+          "false_positive"
+        ],
+        "entityType": "enums"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "soc_action_type",
+        "values": [
+          "isolate",
+          "evict_node"
+        ],
+        "entityType": "enums"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "soc_action_status",
+        "values": [
+          "pending",
+          "done",
+          "expired"
+        ],
+        "entityType": "enums"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "soc_role",
+        "values": [
+          "viewer",
+          "analyst",
+          "lead",
+          "admin"
+        ],
+        "entityType": "enums"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "soc_severity",
+        "values": [
+          "critical",
+          "high",
+          "medium"
+        ],
+        "entityType": "enums"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "soc_vehicle_state",
+        "values": [
+          "open",
+          "contained",
+          "closed"
+        ],
+        "entityType": "enums"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_actions",
+        "name": "id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "gen_random_uuid()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_actions",
+        "name": "alert_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_actions",
+        "name": "type",
+        "type": "soc_action_type",
+        "typeSchema": "public",
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_actions",
+        "name": "status",
+        "type": "soc_action_status",
+        "typeSchema": "public",
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'pending'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_actions",
+        "name": "reason",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_actions",
+        "name": "requested_by",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_actions",
+        "name": "requested_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_actions",
+        "name": "finished_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_alerts",
+        "name": "id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "gen_random_uuid()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_alerts",
+        "name": "demo_session_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_alerts",
+        "name": "source_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_alerts",
+        "name": "vehicle_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_alerts",
+        "name": "kind",
+        "type": "attack_kind",
+        "typeSchema": "public",
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_alerts",
+        "name": "severity",
+        "type": "soc_severity",
+        "typeSchema": "public",
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_alerts",
+        "name": "vehicle_state",
+        "type": "soc_vehicle_state",
+        "typeSchema": "public",
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_alerts",
+        "name": "case_status",
+        "type": "soc_case_status",
+        "typeSchema": "public",
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'new'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_alerts",
+        "name": "resolution",
+        "type": "soc_resolution",
+        "typeSchema": "public",
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_alerts",
+        "name": "assignee_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_alerts",
+        "name": "findings",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_alerts",
+        "name": "context",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_alerts",
+        "name": "detected_in_s",
+        "type": "real",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_alerts",
+        "name": "contained_in_s",
+        "type": "real",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_alerts",
+        "name": "blocked_frames",
+        "type": "integer",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "0",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_alerts",
+        "name": "playbook_done",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 1,
+        "default": "'{}'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_alerts",
+        "name": "detected_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_alerts",
+        "name": "last_seen_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_alerts",
+        "name": "resolved_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_events",
+        "name": "id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "gen_random_uuid()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_events",
+        "name": "alert_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_events",
+        "name": "actor_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_events",
+        "name": "actor_name",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_events",
+        "name": "type",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_events",
+        "name": "detail",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_events",
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_members",
+        "name": "user_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_members",
+        "name": "role",
+        "type": "soc_role",
+        "typeSchema": "public",
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_members",
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_actions",
+        "name": "soc_actions_alert_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "alert_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_actions",
+        "name": "soc_actions_pending_unique",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "alert_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": "\"status\" = 'pending'",
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_alerts",
+        "name": "soc_alerts_source_unique",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "demo_session_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "source_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_alerts",
+        "name": "soc_alerts_detected_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "detected_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_alerts",
+        "name": "soc_alerts_vehicle_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "vehicle_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "detected_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_events",
+        "name": "soc_events_alert_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "alert_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "created_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_events",
+        "name": "soc_events_created_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "created_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_actions",
+        "name": "soc_actions_alert_id_soc_alerts_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "alert_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "soc_alerts",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_actions",
+        "name": "soc_actions_requested_by_user_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "requested_by"
+        ],
+        "schemaTo": "public",
+        "tableTo": "user",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "SET NULL",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_alerts",
+        "name": "soc_alerts_vehicle_id_vehicles_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "vehicle_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "vehicles",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "NO ACTION",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_alerts",
+        "name": "soc_alerts_assignee_id_user_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "assignee_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "user",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "SET NULL",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_events",
+        "name": "soc_events_alert_id_soc_alerts_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "alert_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "soc_alerts",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "SET NULL",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_events",
+        "name": "soc_events_actor_id_user_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "actor_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "user",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "SET NULL",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_members",
+        "name": "soc_members_user_id_user_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "user_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "user",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_actions",
+        "name": "soc_actions_pkey",
+        "columns": [
+          "id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_alerts",
+        "name": "soc_alerts_pkey",
+        "columns": [
+          "id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_events",
+        "name": "soc_events_pkey",
+        "columns": [
+          "id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_members",
+        "name": "soc_members_pkey",
+        "columns": [
+          "user_id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    }
+  ]
+}

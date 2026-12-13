@@ -442,18 +442,26 @@ function OvernightUpdate({
   const rolloutStage = useSim((s) =>
     s.snapshot?.rollout?.vehicleId === vehicle.id ? s.snapshot.rollout.stage : null,
   );
+  const { released } = useVoc();
   const current = vehicle.firmware === OTA_TARGET_VERSION;
+  const inReview = !current && !released && phase === "idle";
   const failed = phase === "installing" && rolloutStage === "rolled_back";
 
   return (
     <section className="space-y-3 rounded-3xl bg-card px-5 py-4">
       <div>
         <h2 className="text-lg font-semibold">
-          {current ? "Software is up to date" : "Security update ready"}
+          {current
+            ? "Software is up to date"
+            : inReview
+              ? "Security update in review"
+              : "Security update ready"}
         </h2>
         <p className="mt-1 text-sm text-muted-foreground">
           {current
             ? `Your car is running version ${vehicle.firmware}.`
+            : inReview
+            ? `Version ${OTA_TARGET_VERSION} is waiting for its safety and security sign-off. You can install it here once it is released.`
             : failed
               ? "The update did not finish and your car kept its previous version."
               : phase === "idle"
@@ -477,7 +485,7 @@ function OvernightUpdate({
             Drive again
           </Button>
         )
-      ) : phase === "idle" || failed ? (
+      ) : inReview ? null : phase === "idle" || failed ? (
         <Button
           className="h-12 w-full rounded-xl text-sm font-semibold"
           onClick={() => setPhase("scheduled")}

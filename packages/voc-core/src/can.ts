@@ -239,7 +239,12 @@ export function decodeFrame({ id, data: d }: Pick<CanFrame, "id" | "data">): Dec
 }
 
 export function describeFrame(frame: CanFrame) {
-  if (frame.spoofed) return "Rejected: bad checksum, frozen counter";
+  if (frame.spoofed) {
+    if (!MESSAGE_BY_ID.has(frame.id)) return "Injected: ID is not in the network database";
+    return isFrameAuthentic(frame)
+      ? "Injected: valid checksum, stale counter"
+      : "Rejected: bad checksum, frozen counter";
+  }
   const v = decodeFrame(frame);
   if (v.rpm !== undefined) return `${Math.round(v.rpm)} rpm, load ${Math.round(v.loadPct ?? 0)}%`;
   if (v.torqueNm !== undefined) return `${Math.round(v.torqueNm)} Nm`;

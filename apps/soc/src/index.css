@@ -1,0 +1,69 @@
+@import "@vehicle-monitoring/ui/globals.css";
+
+@theme inline {
+  --font-sans: var(--font-barlow), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+  --color-warning: var(--warning);
+  --color-critical: var(--critical);
+  --color-signal: var(--signal);
+  --color-flood: var(--flood);
+  --color-fuzz: var(--fuzz);
+  --color-replay: var(--replay);
+}
+
+/* The vehicle app's two palettes: Driver Companion by day, Fleet Command at night. */
+:root {
+  color-scheme: light;
+  --background: #f3f5f4;
+  --foreground: #14201f;
+  --card: #ffffff;
+  --card-foreground: #14201f;
+  --popover: #ffffff;
+  --popover-foreground: #14201f;
+  --primary: #14201f;
+  --primary-foreground: #ffffff;
+  --secondary: #e6ebe9;
+  --secondary-foreground: #14201f;
+  --muted: #eaeeed;
+  --muted-foreground: #566563;
+  --accent: #e6ebe9;
+  --accent-foreground: #14201f;
+  --border: #dbe2df;
+  --input: #c8d1ce;
+  --ring: #14201f;
+  --destructive: #c22b31;
+  --warning: #9a5a00;
+  --critical: #c22b31;
+  --signal: #0f766a;
+  /* One colour per attack type, checked for colour-blind separation on both card colours. */
+  --flood: #257de0;
+  --fuzz: #f47230;
+  --replay: #00b894;
+}
+.dark {
+  color-scheme: dark;
+  --background: #0b1013;
+  --foreground: #e6edf0;
+  --card: #10171b;
+  --card-foreground: #e6edf0;
+  --popover: #141d22;
+  --popover-foreground: #e6edf0;
+  --primary: #e6edf0;
+  --primary-foreground: #0b1013;
+  --secondary: #1b262c;
+  --secondary-foreground: #e6edf0;
+  --muted: #182126;
+  --muted-foreground: #93a4ad;
+  --accent: #1b262c;
+  --accent-foreground: #e6edf0;
+  --border: #223039;
+  --input: #2c3c46;
+  --ring: #7fb4cf;
+  --destructive: #ff5c61;
+  --warning: #f5a524;
+  --critical: #ff5c61;
+  --signal: #4cc2aa;
+  --flood: #338ced;
+  --fuzz: #e76624;
+  --replay: #00a888;
+}

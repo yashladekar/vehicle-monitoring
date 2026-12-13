@@ -84,7 +84,16 @@ function ScenarioProgress() {
   const scenario = useSim((s) => s.snapshot?.scenario ?? null);
   const rolloutStage = useSim((s) => s.snapshot?.rollout?.stage ?? null);
   const vehicle = useVehicle(scenario?.vehicleId ?? null);
-  const { deployCanary, deploying, persona, setPersona, bookings, completeService } = useVoc();
+  const {
+    deployCanary,
+    deploying,
+    persona,
+    setPersona,
+    bookings,
+    completeService,
+    released,
+    approveAsDemo,
+  } = useVoc();
 
   if (!scenario)
     return (
@@ -112,11 +121,13 @@ function ScenarioProgress() {
       disabled: vehicle?.parkRequested,
     };
   else if (nextStep?.id === "canary" && (rolloutStage === null || rolloutStage === "rolled_back"))
-    action = {
-      label: "Deploy canary OTA",
-      run: () => void deployCanary(id),
-      disabled: deploying || vehicle?.gear !== "P",
-    };
+    action = released
+      ? {
+          label: "Deploy canary OTA",
+          run: () => void deployCanary(id),
+          disabled: deploying || vehicle?.gear !== "P",
+        }
+      : { label: "Sign off the release", run: () => void approveAsDemo() };
   else if (nextStep?.id === "booked" && persona !== "driver")
     action = { label: "Open driver app", run: () => setPersona("driver") };
   else if (nextStep?.id === "serviced" && booking)

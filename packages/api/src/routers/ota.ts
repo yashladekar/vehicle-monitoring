@@ -1,26 +1,88 @@
+import { createHash } from "node:crypto";
+
 import { TRPCError } from "@trpc/server";
-import { incidents, otaRollouts } from "@vehicle-monitoring/db/schema/voc";
+import type { Database } from "@vehicle-monitoring/db";
+import { incidents, otaApprovals, otaRollouts } from "@vehicle-monitoring/db/schema/voc";
 import {
+  APPROVAL_ROLES,
+  approvalRoleSchema,
   CANARY_PERCENT,
   canaryHealthSchema,
   canarySize,
-  checkFlashSafeState,
+  checkFlashPreconditions,
   districtCellSchema,
   districtFleet,
   evaluateCanary,
+  missingApprovals,
   OTA_TARGET_VERSION,
+  RELEASE_MANIFEST,
   vehicleMotionSchema,
 } from "@vehicle-monitoring/voc-core";
-import { and, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 
-import { demoProcedure, requireVehicle, vehicleProcedure } from "../demo";
+import { demoProcedure, isUniqueViolation, requireVehicle, vehicleProcedure } from "../demo";
 import { router } from "../index";
 
+const MANIFEST_SHA256 = createHash("sha256").update(JSON.stringify(RELEASE_MANIFEST)).digest("hex");
+
+const currentApprovals = (db: Pick<Database, "select">, demoSessionId: string) =>
+  db
+    .select({
+      role: otaApprovals.role,
+      approver: otaApprovals.approver,
+      createdAt: otaApprovals.createdAt,
+    })
+    .from(otaApprovals)
+    .where(
+      and(
+        eq(otaApprovals.demoSessionId, demoSessionId),
+        eq(otaApprovals.manifestSha256, MANIFEST_SHA256),
+      ),
+    )
+    .orderBy(asc(otaApprovals.createdAt));
+
 export const otaRouter = router({
+  /** The release under review, its content digest, and who has signed it off. */
+  governance: demoProcedure.query(async ({ ctx, input }) => ({
+    manifest: RELEASE_MANIFEST,
+    manifestSha256: MANIFEST_SHA256,
+    approvals: await currentApprovals(ctx.db, input.demoSessionId),
+  })),
+
+  /** Two people must sign: one name cannot cover both roles. */
+  approveRelease: demoProcedure
+    .input(z.object({ role: approvalRoleSchema, approver: z.string().trim().min(2).max(60) }))
+    .mutation(async ({ ctx, input }) => {
+      const given = await currentApprovals(ctx.db, input.demoSessionId);
+      const same = (name: string) => name.toLowerCase() === input.approver.toLowerCase();
+      if (given.some((a) => a.role !== input.role && same(a.approver)))
+        throw new TRPCError({
+          code: "CONFLICT",
+          message: `${input.approver} already signed for the other role. A second person must sign.`,
+        });
+      try {
+        await ctx.db.insert(otaApprovals).values({
+          demoSessionId: input.demoSessionId,
+          version: OTA_TARGET_VERSION,
+          manifestSha256: MANIFEST_SHA256,
+          role: input.role,
+          approver: input.approver,
+        });
+      } catch (error) {
+        if (isUniqueViolation(error))
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: `${APPROVAL_ROLES[input.role].label} or ${input.approver} has already signed this release`,
+          });
+        throw error;
+      }
+      return currentApprovals(ctx.db, input.demoSessionId);
+    }),
+
   /**
    * Starts a 5% canary, or records the refusal when the vehicle is not in a safe state.
-   * Functions are stateless, so the browser reports motion and the rule is enforced here.
+   * Functions are stateless, so the browser reports motion and the rules are enforced here.
    */
   deployCanary: vehicleProcedure
     .input(
@@ -28,6 +90,7 @@ export const otaRouter = router({
         district: districtCellSchema,
         incidentId: z.uuid().optional(),
         motion: vehicleMotionSchema,
+        socPct: z.number().min(0).max(100),
       }),
     )
     .mutation(async ({ ctx, input }) => {
@@ -50,7 +113,23 @@ export const otaRouter = router({
             )
         : [];
 
-      const check = checkFlashSafeState(input.motion);
+      const check = checkFlashPreconditions({
+        ...input.motion,
+        powertrain: vehicle.powertrain,
+        socPct: input.socPct,
+      });
+      // An unsafe car is refused and recorded either way; a safe one still needs a released package.
+      if (check.safe) {
+        const approvals = await currentApprovals(ctx.db, input.demoSessionId);
+        const missing = missingApprovals(approvals.map((a) => a.role));
+        if (missing.length > 0)
+          throw new TRPCError({
+            code: "PRECONDITION_FAILED",
+            message: `Release ${OTA_TARGET_VERSION} still needs sign-off from ${missing
+              .map((r) => APPROVAL_ROLES[r].label.toLowerCase())
+              .join(" and ")}`,
+          });
+      }
       const [rollout] = await ctx.db
         .insert(otaRollouts)
         .values({

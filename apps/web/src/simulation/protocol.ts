@@ -8,6 +8,7 @@ import type {
   Hazard,
   IdsFinding,
   LatLng,
+  LiveSample,
   Severity,
   TelemetryTier,
   UdsMessage,
@@ -16,6 +17,10 @@ import type {
 } from "@vehicle-monitoring/voc-core";
 
 import type { RoadNetwork, RoadPoint } from "./network";
+import type { DriveSignals } from "./trace";
+
+/** Where sensor detail comes from: replayed driving traces, or smooth formulas. */
+export type TelemetryMode = "trace" | "synthetic";
 
 export type ScenarioId = "can_spoof" | "cooling_drift" | "tunnel";
 
@@ -68,6 +73,8 @@ export type VehicleState = {
   quarantined: boolean;
   inTunnel: boolean;
   cloudLink: boolean;
+  /** A real car is sending this vehicle's readings. */
+  live: boolean;
   bufferedRecords: number;
   parkRequested: boolean;
   charging: { kw: number; limitKw: number } | null;
@@ -150,7 +157,11 @@ export type V2xLink = {
 export type WaveSample = {
   t: number;
   rpm: number;
+  acceleratorPct: number;
+  brakeBar: number;
   steeringDeg: number;
+  longitudinalG: number;
+  lateralG: number;
   wheelFl: number | null;
   busLoadPct: number;
 };
@@ -158,6 +169,8 @@ export type WaveSample = {
 /** High-resolution detail, produced only for the vehicle being watched. */
 export type VehicleDetail = {
   id: string;
+  telemetryMode: TelemetryMode;
+  drive: DriveSignals;
   vss: VssSignals;
   ecus: { id: EcuId; state: "ok" | "degraded" | "fault" }[];
   frames: CanFrame[];
@@ -266,6 +279,9 @@ export type SimCommand =
   | { type: "attack"; vehicleId: string; kind: AttackKind }
   | { type: "isolate"; vehicleId: string }
   | { type: "evict_node"; vehicleId: string }
+  | { type: "telemetry_mode"; mode: TelemetryMode }
+  /** Readings from a real car, `ageMs` after the server received them. */
+  | { type: "live"; vehicleId: string; sample: LiveSample; ageMs: number }
   | { type: "speed"; factor: number }
   | { type: "reset" };
 

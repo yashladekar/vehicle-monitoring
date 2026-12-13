@@ -4,6 +4,7 @@ import {
   hazardZones,
   healthPassports,
   incidents,
+  liveTelemetry,
   otaApprovals,
   otaRollouts,
 } from "@vehicle-monitoring/db/schema/voc";
@@ -180,6 +181,7 @@ export const fleetRouter = router({
         garageOrders,
         healthPassports,
         hazardZones,
+        liveTelemetry,
         geofences,
         incidents,
       ])

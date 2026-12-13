@@ -32,6 +32,9 @@ function getServerUrl(url: string) {
   return `http://localhost:3000${normalized}`;
 }
 
+/** Where the API is served, including its `/api` prefix. */
+export const serverUrl = () => getServerUrl(process.env.NEXT_PUBLIC_SERVER_URL!);
+
 export const { TRPCProvider, useTRPC, useTRPCClient } = createTRPCContext<AppRouter>();
 
 function makeQueryClient() {
@@ -68,7 +71,7 @@ export function makeTRPCClient() {
   return createTRPCClient<AppRouter>({
     links: [
       httpBatchLink({
-        url: `${getServerUrl(process.env.NEXT_PUBLIC_SERVER_URL!)}/trpc`,
+        url: `${serverUrl()}/trpc`,
         fetch(url, options) {
           return fetch(url, {
             ...options,

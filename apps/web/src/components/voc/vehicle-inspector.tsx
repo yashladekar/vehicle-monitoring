@@ -36,6 +36,7 @@ import { BlackBoxTab } from "./black-box-tab";
 import { DiagnosticTerminal } from "./diagnostic-terminal";
 import { ForecastTab } from "./forecast-tab";
 import { ServiceBooking } from "./service-booking";
+import { TelemetrySource } from "./telemetry-source";
 import { useVoc } from "./voc-provider";
 import { WavePanel } from "./wave-panel";
 
@@ -54,6 +55,9 @@ const TABS = [
   { id: "history", label: "History" },
 ] as const;
 type TabId = (typeof TABS)[number]["id"];
+
+/** Read by the 3D model on every frame, so it must not cause React renders. */
+const watchedDrive = () => simulation.getState().snapshot?.detail?.drive ?? null;
 
 export function VehicleInspector({ vehicleId }: { vehicleId: string }) {
   const spec = getHeroVehicle(vehicleId);
@@ -91,6 +95,7 @@ export function VehicleInspector({ vehicleId }: { vehicleId: string }) {
             status={status}
             selectedPart={part}
             onSelectPart={setPart}
+            motion={watchedDrive}
           />
         </div>
         <PartPicker spec={spec} vehicle={vehicle} detail={detail} part={part} onPick={setPart} />
@@ -140,7 +145,10 @@ export function VehicleInspector({ vehicleId }: { vehicleId: string }) {
           ) : !detail ? (
             <p className="text-sm text-muted-foreground">Opening the high-resolution stream…</p>
           ) : tab === "signals" ? (
-            <WavePanel wave={detail.wave} />
+            <>
+              <TelemetrySource vehicle={vehicle} mode={detail.telemetryMode} />
+              <WavePanel wave={detail.wave} />
+            </>
           ) : tab === "frames" ? (
             <FrameTable detail={detail} />
           ) : tab === "uds" ? (
@@ -405,7 +413,8 @@ function Remediation({ vehicle }: { vehicle: VehicleState }) {
           <Button
             variant="outline"
             size="sm"
-            disabled={stopping}
+            disabled={stopping || (vehicle.live && !vehicle.parkRequested)}
+            title={vehicle.live ? "A real car cannot be stopped from here" : undefined}
             onClick={() =>
               simulation.send({
                 type: vehicle.parkRequested ? "resume" : "safe_stop",

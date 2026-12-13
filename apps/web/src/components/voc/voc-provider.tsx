@@ -27,6 +27,7 @@ import type { Place, ScenarioId, SimMessage } from "@/simulation/protocol";
 import { simulation } from "@/simulation/store";
 import { useTRPC, useTRPCClient } from "@/utils/trpc";
 
+import { createLiveLink, type LiveLinkStatus } from "./live-link";
 import { createSocLink } from "./soc-link";
 
 export type Persona = "fleet" | "driver";
@@ -65,6 +66,9 @@ type VocContextValue = {
   addZone: (zone: Geofence) => Promise<void>;
   removeZone: (id: string) => Promise<void>;
   api: ApiStatus;
+  /** Whether this page is collecting readings posted by real cars. */
+  liveLink: LiveLinkStatus;
+  setLiveLink: (enabled: boolean) => void;
   runScenario: (id: ScenarioId) => void;
   /** Resolves to whether a rollout started. */
   deployCanary: (vehicleId: string) => Promise<boolean>;
@@ -120,6 +124,7 @@ export function VocProvider({ place, children }: { place: Place | null; children
   const [persona, setPersonaState] = useState<Persona>("fleet");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [api, setApi] = useState<ApiStatus>("connecting");
+  const [liveLink, setLiveLink] = useState<LiveLinkStatus>("off");
   const [deploying, setDeploying] = useState(false);
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [panel, setPanel] = useState<Panel>("faults");
@@ -178,6 +183,12 @@ export function VocProvider({ place, children }: { place: Place | null; children
               : `Rogue node on ${vehicleId} evicted by the security team`,
           );
       },
+    });
+
+    const live = createLiveLink({
+      pull: () => client.vehicle.live.query({ demoSessionId }),
+      send: (command) => simulation.send(command),
+      onStatus: setLiveLink,
     });
 
     const loadGovernance = async () => {
@@ -254,6 +265,7 @@ export function VocProvider({ place, children }: { place: Place | null; children
       switch (message.type) {
         case "snapshot":
           void reportToSoc(message.snapshot);
+          void live.poll();
           break;
         case "incident": {
           const { id, vehicleId, dtc, cell, speedKph, busLoadPct } = message.incident;
@@ -359,6 +371,7 @@ export function VocProvider({ place, children }: { place: Place | null; children
       onMessage,
       restore,
       approve,
+      setLiveLink: live.setEnabled,
 
       approveAsDemo: async () => {
         for (const role of missingApprovals(signed.map((a) => a.role)))
@@ -571,6 +584,8 @@ export function VocProvider({ place, children }: { place: Place | null; children
         addZone: actions.addZone,
         removeZone: actions.removeZone,
         api,
+        liveLink,
+        setLiveLink: actions.setLiveLink,
         runScenario: actions.runScenario,
         deployCanary: actions.deployCanary,
         deploying,

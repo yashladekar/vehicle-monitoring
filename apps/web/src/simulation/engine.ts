@@ -31,6 +31,8 @@ import {
   geofenceViolation,
   H3_RES,
   type Hazard,
+  LIVE_STALE_MS,
+  type LiveSample,
   HAZARD_LABEL,
   HEARTBEAT_BYTES,
   HEARTBEAT_INTERVAL_MS,
@@ -54,7 +56,7 @@ import {
   type VssSignals,
   type Wear,
 } from "@vehicle-monitoring/voc-core";
-import { createRandom } from "@vehicle-monitoring/voc-core/random";
+import { createRandom, hashString } from "@vehicle-monitoring/voc-core/random";
 
 import {
   bendsOf,
@@ -78,6 +80,7 @@ import type {
   SimEventKind,
   SimMessage,
   Snapshot,
+  TelemetryMode,
   V2xLink,
   VehicleDetail,
   VehicleState,
@@ -85,6 +88,7 @@ import type {
   WaveSample,
 } from "./protocol";
 import { signalFor, type SignalPriority, signalPriority } from "./signals";
+import { type DriveSignals, mixSignals, TracePlayer, withTexture } from "./trace";
 
 export const STEP_S = 0.2;
 const CAR_LENGTH_M = 4.6;
@@ -170,10 +174,38 @@ type Car = {
   history: BlackBoxSample[];
   capture: { reason: string; triggerS: number } | null;
   wearPredicted: boolean;
-  prevWave: { rpm: number; steeringDeg: number; wheel: number };
+  trace: TracePlayer;
+  /** Gear and time left in the current shift, used while replaying traces. */
+  ratio: number;
+  shiftLeft: number;
+  /** Smooth values now and one step ago; a trace's texture goes on top of them. */
+  drive: DriveSignals;
+  previousDrive: DriveSignals;
+  /** Newest readings from a real car, and the wall-clock time they expire. */
+  live: { sample: LiveSample; until: number } | null;
 };
 
+const STILL: DriveSignals = {
+  speedKph: 0,
+  rpm: 0,
+  acceleratorPct: 0,
+  brakeBar: 0,
+  steeringDeg: 0,
+  longitudinalG: 0,
+  lateralG: 0,
+};
+const GRAVITY = 9.81;
+const WHEELBASE_M = 2.9;
+const STEERING_RATIO = 15;
+/** Brake pressure, and the share of pedal travel, for each m/s² of braking. */
+const BAR_PER_MPS2 = 11;
+const PEDAL_PER_MPS2 = 14;
+/** What a driver holds the brake at while waiting. */
+const HOLD_BAR = 13;
+const SHIFT_S = 0.4;
+
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+const pedalTravel = (bar: number) => clamp((bar / BAR_PER_MPS2) * PEDAL_PER_MPS2, 0, 100);
 const angleDiff = (a: number, b: number) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
 
 /** Intelligent Driver Model acceleration towards a speed, limited by whatever is ahead. */
@@ -209,7 +241,13 @@ export class SimulationEngine {
   /** Closest bumper-to-bumper distance between convoy cars during the tunnel run. */
   tunnelMinGap = Infinity;
 
-  constructor(private readonly emit: (message: SimMessage) => void) {
+  private telemetryMode: TelemetryMode = "trace";
+
+  constructor(
+    private readonly emit: (message: SimMessage) => void,
+    /** Wall clock, because a real car does not speed up with the simulation. */
+    private readonly now = Date.now,
+  ) {
     this.build();
     this.setGeofences([]);
     this.resetCorridors();
@@ -330,7 +368,12 @@ export class SimulationEngine {
         history: [],
         capture: null,
         wearPredicted: false,
-        prevWave: { rpm: 900, steeringDeg: 0, wheel: 0 },
+        trace: new TracePlayer(createRandom(hashString(spec.id))),
+        ratio: 1,
+        shiftLeft: 0,
+        drive: STILL,
+        previousDrive: STILL,
+        live: null,
       };
       this.place(car);
       return car;
@@ -402,6 +445,10 @@ export class SimulationEngine {
       case "safe_stop": {
         const car = this.byId.get(command.vehicleId);
         if (!car || car.parkRequested) break;
+        if (car.live) {
+          this.event("info", car, "This is a real car, so it cannot be stopped from here");
+          break;
+        }
         car.parkRequested = true;
         this.event("info", car, "Safe stop requested. Pulling over.");
         break;
@@ -506,6 +553,12 @@ export class SimulationEngine {
         this.event("security", car, "Rogue node evicted and bus keys rotated. Trust restored.");
         break;
       }
+      case "telemetry_mode":
+        this.telemetryMode = command.mode;
+        break;
+      case "live":
+        this.receiveLive(command);
+        break;
       case "init":
       case "speed":
         // Handled by the worker, which builds the engine and decides how many steps to run per tick.
@@ -514,6 +567,19 @@ export class SimulationEngine {
         this.reset();
         break;
     }
+  }
+
+  /** Lets a real car drive this vehicle: its speed moves the car along the simulated roads. */
+  private receiveLive({ vehicleId, sample, ageMs }: Extract<SimCommand, { type: "live" }>) {
+    const car = this.byId.get(vehicleId);
+    const left = LIVE_STALE_MS - ageMs;
+    // Parked chargers have their own physics and do not drive.
+    if (!car || car.role === "charger" || left <= 0) return;
+    if (!car.live) {
+      this.event("info", car, "Live data from a real car connected");
+      if (!car.flashing) this.release(car);
+    }
+    car.live = { sample, until: this.now() + left };
   }
 
   /** Re-applies what the database remembers about this demo session after a page reload. */
@@ -819,6 +885,11 @@ export class SimulationEngine {
     this.timeS += STEP_S;
     this.stepCount++;
     this.spawnBackgroundActivity();
+    for (const car of this.cars)
+      if (car.live && this.now() > car.live.until) {
+        car.live = null;
+        this.event("info", car, "Live data stopped. Back to simulated driving.");
+      }
     const lanes = this.indexLanes();
     for (const car of this.cars) this.plan(car, lanes);
     this.cars.forEach((car, i) => {
@@ -999,6 +1070,9 @@ export class SimulationEngine {
     if (car.parkRequested && !edge.tunnel && !edge.bridge) accel = Math.min(accel, -2.8);
     if (this.timeS < car.emergencyUntil) accel = -7.5;
     car.accel = clamp(accel, -8, 2.4);
+    const real = car.live?.sample.speedKph;
+    if (real !== undefined && !car.pulledOver)
+      car.accel = clamp((real / 3.6 - car.speed) / (STEP_S * 2), -12, 8);
   }
 
   private hazardAhead(car: Car) {
@@ -1030,7 +1104,7 @@ export class SimulationEngine {
     this.place(car);
     if (car.speed > 1) {
       const yawRate = angleDiff(car.heading, previousHeading) / STEP_S;
-      const steer = Math.atan((2.9 * yawRate) / car.speed) * 15 * (180 / Math.PI);
+      const steer = Math.atan((WHEELBASE_M * yawRate) / car.speed) * STEERING_RATIO * (180 / Math.PI);
       car.steeringDeg += (clamp(steer, -420, 420) - car.steeringDeg) * 0.35;
     } else car.steeringDeg *= 0.8;
 
@@ -1051,7 +1125,7 @@ export class SimulationEngine {
     const jitter = (this.random() - 0.5) * 2;
     if (ev) car.rpm = Math.max(0, kph * 76 + (kph > 0 ? jitter * 25 : 0));
     else {
-      const overGear = kph - (this.ratio(car) - 1) * 17;
+      const overGear = kph - (this.shift(car) - 1) * 17;
       const drive = kph < 1 ? 780 : Math.max(780, 1150 + overGear * 85 + car.accel * 140);
       car.rpm = Math.max(0, drive + jitter * (car.dtcs.includes("P0302") ? 320 : 18));
     }
@@ -1072,6 +1146,74 @@ export class SimulationEngine {
       car.batteryTempC += (target - car.batteryTempC) * (STEP_S / 8);
       car.socPct = Math.max(12, car.socPct - car.speed * STEP_S * 2.4e-4);
     }
+    this.updateDrive(car);
+  }
+
+  private shift(car: Car) {
+    const kph = car.speed * 3.6;
+    const wanted = clamp(Math.floor(kph / 17) + 1, 1, 8);
+    if (this.telemetryMode === "synthetic") return (car.ratio = wanted);
+    car.shiftLeft = Math.max(0, car.shiftLeft - STEP_S);
+    // Holds the gear near a shift point, so a steady speed does not hunt between two of them.
+    if (car.shiftLeft === 0 && (wanted > car.ratio || kph < (car.ratio - 1) * 17 - 5)) {
+      car.ratio = wanted;
+      car.shiftLeft = SHIFT_S;
+    }
+    return car.ratio;
+  }
+
+  /** The smooth driving values for this step. Trace detail is added when they are read. */
+  private updateDrive(car: Car) {
+    const kph = car.speed * 3.6;
+    const { accel, drive: last } = car;
+    const roadWheel = (car.steeringDeg / STEERING_RATIO) * (Math.PI / 180);
+    const next: DriveSignals = {
+      speedKph: kph,
+      rpm: car.rpm,
+      acceleratorPct:
+        car.gear === "D" && accel > -0.3 && (kph > 0 || accel > 0)
+          ? clamp(5 + kph * 0.13 + accel * 17, 0, 100)
+          : 0,
+      brakeBar: Math.max(0, -accel) * BAR_PER_MPS2,
+      steeringDeg: car.steeringDeg,
+      longitudinalG: accel / GRAVITY,
+      lateralG: clamp((car.speed ** 2 * Math.tan(roadWheel)) / WHEELBASE_M / GRAVITY, -0.8, 0.8),
+    };
+    if (this.telemetryMode === "trace") {
+      // Pedals, pressure and the body all take a moment to follow.
+      const follow = (c: keyof DriveSignals, to: number, rate: number) => {
+        next[c] = last[c] + (to - last[c]) * rate;
+      };
+      follow("rpm", car.rpm, 0.7);
+      follow("acceleratorPct", car.shiftLeft > 0 ? next.acceleratorPct * 0.4 : next.acceleratorPct, 0.6);
+      // Engine braking covers light slowing, and the pedal is held while waiting.
+      const bar = kph === 0 ? (car.gear === "D" ? HOLD_BAR : 0) : accel < -0.35 ? next.brakeBar : 0;
+      follow("brakeBar", bar, 0.6);
+      if (next.brakeBar < 0.3) next.brakeBar = 0;
+      follow("longitudinalG", kph === 0 ? 0 : next.longitudinalG, 0.6);
+      follow("lateralG", next.lateralG, 0.6);
+    }
+    const real = car.live?.sample;
+    if (real) {
+      if (real.brakePct !== undefined)
+        next.brakeBar = (real.brakePct / PEDAL_PER_MPS2) * BAR_PER_MPS2;
+      for (const c of ["speedKph", "rpm", "acceleratorPct", "steeringDeg", "longitudinalG", "lateralG"] as const)
+        next[c] = real[c] ?? next[c];
+      car.coolantTempC = real.coolantTempC ?? car.coolantTempC;
+      car.socPct = real.socPct ?? car.socPct;
+    }
+    car.previousDrive = last === STILL ? next : last;
+    car.drive = next;
+    car.trace.advance(kph, next.longitudinalG, STEP_S);
+  }
+
+  /** What the sensors read `agoS` seconds ago, within the last step. */
+  private sensors(car: Car, agoS = 0): DriveSignals {
+    const smooth =
+      agoS === 0 ? car.drive : mixSignals(car.drive, car.previousDrive, agoS / STEP_S);
+    // A real car brings its own noise, so none is added to it.
+    if (car.live || this.telemetryMode === "synthetic" || car.gear === "P") return smooth;
+    return withTexture(smooth, car.trace.at(agoS), car.spec.powertrain === "EV");
   }
 
   private updateFaults(car: Car) {
@@ -1234,14 +1376,15 @@ export class SimulationEngine {
   }
 
   private record(car: Car) {
+    const drive = this.sensors(car);
     car.history.push({
       t: this.timeS,
       x: car.x,
       y: car.y,
       speedKph: car.speed * 3.6,
       accel: car.accel,
-      steeringDeg: car.steeringDeg,
-      brakePct: clamp(-car.accel * 14, 0, 100),
+      steeringDeg: drive.steeringDeg,
+      brakePct: pedalTravel(drive.brakeBar),
       busLoadPct: this.bus(car).loadPct,
     });
     const limit = (BLACK_BOX_BEFORE_S + BLACK_BOX_AFTER_S) / STEP_S;
@@ -1489,8 +1632,6 @@ export class SimulationEngine {
     });
   }
 
-  private ratio = (car: Car) => clamp(Math.floor((car.speed * 3.6) / 17) + 1, 1, 8);
-
   private bus(car: Car) {
     const injected =
       car.attackFor === null
@@ -1503,6 +1644,7 @@ export class SimulationEngine {
     car.dtcs.length > 0 ||
     car.driftFrom !== null ||
     car.attackFor !== null ||
+    car.live !== null ||
     car.spec.id === this.watched;
 
   private peersOf = (car: Car) =>
@@ -1546,18 +1688,23 @@ export class SimulationEngine {
   }
 
   private signals(car: Car): BusSignals {
-    const kph = car.speed * 3.6;
+    const drive = this.sensors(car);
+    const kph = drive.speedKph;
     const absEnabled = !car.dtcs.includes("C0035");
     return {
       powertrain: car.spec.powertrain,
-      rpm: car.rpm,
+      rpm: drive.rpm,
       loadPct: clamp(14 + Math.max(0, car.accel) * 26 + kph * 0.2, 0, 100),
       torqueNm: car.accel * 130 + kph * 0.6,
-      steeringDeg: car.steeringDeg,
+      steeringDeg: drive.steeringDeg,
       wheelKph: [absEnabled ? kph * 0.998 : null, kph * 1.002, kph, kph],
       gear: car.gear,
-      ratio: this.ratio(car),
-      brakePct: clamp(-car.accel * 14, 0, 100),
+      ratio: car.ratio,
+      brakePct: pedalTravel(drive.brakeBar),
+      brakeBar: drive.brakeBar,
+      acceleratorPct: drive.acceleratorPct,
+      longitudinalG: drive.longitudinalG,
+      lateralG: drive.lateralG,
       batteryTempC: car.batteryTempC,
       socPct: car.socPct,
       coolantTempC: car.coolantTempC,
@@ -1569,23 +1716,25 @@ export class SimulationEngine {
   private sampleWave() {
     const car = this.watched ? this.byId.get(this.watched) : undefined;
     if (!car) return;
-    const wheel = car.speed * 3.6;
     const { loadPct, injected } = this.bus(car);
     const flood = car.attackKind === "flood" ? injected : 0;
     const n = 8;
     for (let i = 1; i <= n; i++) {
       const k = i / n;
-      const mix = (a: number, b: number) => a + (b - a) * k;
+      const drive = this.sensors(car, STEP_S * (1 - k));
       const spoofed = flood > 0 && this.random() < (flood / FLOOD_FPS) * 0.45;
       this.wave.push({
         t: this.timeS - STEP_S + STEP_S * k,
-        rpm: spoofed ? 7600 + this.random() * 1400 : mix(car.prevWave.rpm, car.rpm),
-        steeringDeg: mix(car.prevWave.steeringDeg, car.steeringDeg),
-        wheelFl: car.dtcs.includes("C0035") ? null : mix(car.prevWave.wheel, wheel),
+        rpm: spoofed ? 7600 + this.random() * 1400 : drive.rpm,
+        acceleratorPct: drive.acceleratorPct,
+        brakeBar: drive.brakeBar,
+        steeringDeg: drive.steeringDeg,
+        longitudinalG: drive.longitudinalG,
+        lateralG: drive.lateralG,
+        wheelFl: car.dtcs.includes("C0035") ? null : drive.speedKph,
         busLoadPct: Math.max(0, loadPct + (this.random() - 0.5) * 2.4),
       });
     }
-    car.prevWave = { rpm: car.rpm, steeringDeg: car.steeringDeg, wheel };
     // Keep 12 seconds at 40 samples a second.
     if (this.wave.length > 480) this.wave.splice(0, this.wave.length - 480);
   }
@@ -1623,6 +1772,8 @@ export class SimulationEngine {
 
     return {
       id: car.spec.id,
+      telemetryMode: this.telemetryMode,
+      drive: this.sensors(car),
       vss,
       ecus: ECU_IDS.map((id) => {
         const severities = car.dtcs
@@ -1664,6 +1815,7 @@ export class SimulationEngine {
         quarantined: car.quarantined,
         inTunnel: tunnel,
         cloudLink: !tunnel,
+        live: car.live !== null,
         bufferedRecords: car.buffer.records,
         parkRequested: car.parkRequested,
         charging:

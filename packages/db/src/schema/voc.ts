@@ -1,4 +1,5 @@
 import type { Wear } from "@vehicle-monitoring/voc-core/health";
+import type { LiveSample } from "@vehicle-monitoring/voc-core/ingest";
 import type { CanaryHealth } from "@vehicle-monitoring/voc-core/ota";
 import { sql } from "drizzle-orm";
 import {
@@ -8,6 +9,7 @@ import {
   jsonb,
   pgEnum,
   pgTable,
+  primaryKey,
   real,
   text,
   timestamp,
@@ -158,6 +160,23 @@ export const healthPassports = pgTable(
     issuedAt: timestamp("issued_at", { withTimezone: true }).notNull(),
   },
   (t) => [index("health_passports_session_vehicle_idx").on(t.demoSessionId, t.vehicleId)],
+);
+
+/**
+ * Newest readings from each real car. It is a mailbox, not a history: the server has no memory
+ * between requests, so this is how a reading posted by a car reaches the browser.
+ */
+export const liveTelemetry = pgTable(
+  "live_telemetry",
+  {
+    demoSessionId: uuid("demo_session_id").notNull(),
+    vehicleId: text("vehicle_id")
+      .notNull()
+      .references(() => vehicles.id),
+    sample: jsonb("sample").$type<LiveSample>().notNull(),
+    receivedAt: timestamp("received_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.demoSessionId, t.vehicleId] })],
 );
 
 /** V2N cloud hazard memory. */

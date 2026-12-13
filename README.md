@@ -25,6 +25,25 @@ The app asks for your location and then runs the fleet on the real roads around 
 - Where OpenStreetMap has fewer than eight mapped traffic lights, the busiest junctions get one too. The dead zone scenario marks a stretch of real road as having no coverage; that gap is simulated.
 - Location needs HTTPS or localhost.
 
+## Telemetry detail and real cars
+
+The inspector's Signals tab has two modes. **Trace** (the default) adds sensor noise, gear shifts and pedal work from three short drives. **Synthetic** shows the smooth physics. Neither changes how traffic moves.
+
+The drives in `apps/web/src/simulation/data/drive-traces.json` are **modelled, not recorded**. `apps/web/scripts/build-traces.mjs` builds them and explains how to add a real recording.
+
+An OBD-II bridge, such as an ESP32 or ELM327, can also drive one of the cars. Select a car, choose **Connect a real car**, start listening and copy the example request:
+
+```
+POST /api/telemetry/ingest
+{ "demoSessionId": "…", "vehicleId": "VOC-0001", "obd": { "0D": 42, "0C": 1850 }, "vss": { "Vehicle.Chassis.Brake.PedalPosition": 0 } }
+```
+
+- `obd` takes decoded mode 01 values for PIDs `05`, `0C`, `0D`, `11`, `5A` and `5B`. `vss` takes the paths in `packages/voc-core/src/vss.ts`. Anything else is ignored, and `vss` wins where both give a value.
+- Post about once a second. After 5 seconds of silence the car goes back to being simulated.
+- Only the newest reading is kept, in the `live_telemetry` table, and the page asks for it once a second while listening.
+- The real speed moves the car along the simulated roads. Its position is not sent or used, and it cannot be stopped from the app.
+- Anyone who has the session ID can send data to that page, so treat it like a password.
+
 ## Vehicle SOC
 
 `apps/soc` is a separate app for the security team. It shows the alerts from every open copy of the vehicle app and can act on the cars.
@@ -57,10 +76,11 @@ Resetting the demo does not erase SOC history.
 | `packages/voc-core` | Shared domain rules: CAN frames, VSS paths, DTC catalog, UDS server and flash interlock, intrusion rules, geofences, wear forecasts, H3 fleet, V2X, OTA sign-off and service logic |
 | `apps/web/src/workers/simulation.worker.ts` | Runs the simulation in the browser; the engine is in `apps/web/src/simulation` |
 | `apps/web/src/simulation/{place,osm-network}.ts` | Follows the user's location and turns OpenStreetMap roads into a network the cars can drive on |
+| `apps/web/src/simulation/trace.ts` | Replays the modelled drives on top of the smooth signals |
 | `apps/web/src/components/{map,twin,voc,driver}` | H3 map, 3D X-ray twin, Fleet Command and Driver Companion |
 | `apps/soc` | The SOC app, served under `/soc` |
 | `packages/api/src/routers` | tRPC `fleet`, `vehicle`, `ota`, `geofence`, `service`, `security` and `soc` procedures |
-| `packages/db/src/schema/voc.ts` | Incidents, rollouts, release sign-offs, geofences, garage orders, health passports and hazard zones |
+| `packages/db/src/schema/voc.ts` | Incidents, rollouts, release sign-offs, geofences, garage orders, health passports, hazard zones and the newest real-car readings |
 | `packages/db/src/schema/soc.ts` | SOC roles, alerts, response actions and the event log |
 
 `apps/web` and `apps/server` deploy to Vercel Serverless, so **never add simulation loops or raw WebSocket servers to `apps/server`**. The server only handles request-sized reads and writes.

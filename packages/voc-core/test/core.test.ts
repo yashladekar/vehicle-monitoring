@@ -52,6 +52,10 @@ const signals: BusSignals = {
   gear: "D",
   ratio: 1,
   brakePct: 12,
+  brakeBar: 12.5,
+  acceleratorPct: 20,
+  longitudinalG: -0.21,
+  lateralG: 0.08,
   batteryTempC: 33,
   socPct: 71.5,
   coolantTempC: 44,
@@ -64,6 +68,11 @@ describe("CAN", () => {
     expect(decodeFrame(encodeFrame(CAN_ID.ECM_ENGINE, signals, 0, 3)).rpm).toBe(4210.5);
     expect(decodeFrame(encodeFrame(CAN_ID.ECM_TORQUE, signals, 0, 3)).torqueNm).toBe(-62.5);
     expect(decodeFrame(encodeFrame(CAN_ID.EPS_STEERING, signals, 0, 3)).steeringDeg).toBe(-14.3);
+    expect(decodeFrame(encodeFrame(CAN_ID.ESC_BRAKE, signals, 0, 3)).brakeBar).toBe(12.5);
+    expect(decodeFrame(encodeFrame(CAN_ID.ESC_YAW, signals, 0, 3))).toEqual({
+      longitudinalG: -0.21,
+      lateralG: 0.08,
+    });
     expect(decodeFrame(encodeFrame(CAN_ID.BMS_STATUS, signals, 0, 3))).toEqual({
       batteryTempC: 33,
       socPct: 71.5,

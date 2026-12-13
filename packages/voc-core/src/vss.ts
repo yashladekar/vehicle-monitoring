@@ -27,6 +27,9 @@ export const vssSignalsSchema = z
     "Vehicle.Chassis.Axle.Row1.Wheel.Right.Speed": z.number(),
     "Vehicle.Chassis.Axle.Row2.Wheel.Left.Speed": z.number(),
     "Vehicle.Chassis.Axle.Row2.Wheel.Right.Speed": z.number(),
+    "Vehicle.Chassis.Axle.Row1.Wheel.Left.Tire.Pressure": z.number(),
+    "Vehicle.Powertrain.ElectricMotor.Temperature": z.number(),
+    "Vehicle.Acceleration.Vertical": z.number(),
     "Vehicle.ADAS.ABS.IsEnabled": z.boolean(),
   })
   .partial();
@@ -52,6 +55,9 @@ export const VSS_UNITS: Record<VssPath, string> = {
   "Vehicle.Chassis.Axle.Row1.Wheel.Right.Speed": "km/h",
   "Vehicle.Chassis.Axle.Row2.Wheel.Left.Speed": "km/h",
   "Vehicle.Chassis.Axle.Row2.Wheel.Right.Speed": "km/h",
+  "Vehicle.Chassis.Axle.Row1.Wheel.Left.Tire.Pressure": "kPa",
+  "Vehicle.Powertrain.ElectricMotor.Temperature": "°C",
+  "Vehicle.Acceleration.Vertical": "m/s²",
   "Vehicle.ADAS.ABS.IsEnabled": "",
 };
 

@@ -27,6 +27,7 @@ import {
   drawHexes,
   drawLinks,
   drawPriorityCorridors,
+  drawRoadIncidents,
   drawRoads,
   drawSignalDots,
   drawSignals,
@@ -42,6 +43,7 @@ import {
   type View,
   ZONE_COLOR,
 } from "./layers";
+import { useTraffic } from "./use-traffic";
 
 const MIN_K = 0.0035;
 const MAX_K = 1.2;
@@ -82,6 +84,7 @@ export function FleetMap({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const basemapRef = useRef<HTMLDivElement>(null);
   const place = usePlace((s) => s.place);
+  const traffic = useTraffic();
   const [tilted, setTilted] = useState(!minimal);
   const [streets, setStreets] = useState<"loading" | "ready" | "failed">("loading");
   const [level, setLevel] = useState<ClusterLevel>("district");
@@ -103,6 +106,7 @@ export function FleetMap({
     patched: new Set(patchedDistricts),
     draftZone,
     onPickPoint,
+    traffic: traffic.incidents,
     hovered: null as string | null,
     placed: [] as Placed[],
   });
@@ -112,7 +116,8 @@ export function FleetMap({
     live.current.patched = new Set(patchedDistricts);
     live.current.draftZone = draftZone;
     live.current.onPickPoint = onPickPoint;
-  }, [draftZone, onPickPoint, onSelect, patchedDistricts]);
+    live.current.traffic = traffic.incidents;
+  }, [draftZone, onPickPoint, onSelect, patchedDistricts, traffic]);
 
   useEffect(() => {
     live.current.selectedId = selectedId;
@@ -275,7 +280,9 @@ export function FleetMap({
       if (current) {
         if (nextLevel !== "metro") {
           drawLinks(ctx, current.links, positions, project, reducedMotion.matches ? 0 : now);
+          drawRoadIncidents(ctx, state.traffic, project, view.k);
           drawHazards(ctx, current.hazards, project, HAZARD_LABEL, view.k);
+          drawRoadIncidents(ctx, current.roadIncidents, project, view.k);
           drawZoneLabels(ctx, zones, project, view.k);
         }
         drawVehicles(ctx, placed, state.selectedId, view.k, pulse);
@@ -497,7 +504,7 @@ export function FleetMap({
           minimal ? "pointer-events-none" : "touch-none",
         )}
         role="img"
-        aria-label="Live city map with H3 fleet clusters, vehicles, V2X links and road hazards. Arrow keys pan, plus and minus zoom."
+        aria-label="Live city map with H3 fleet clusters, vehicles, V2X links, road hazards and traffic incidents. Arrow keys pan, plus and minus zoom."
         tabIndex={minimal ? -1 : 0}
         onKeyDown={minimal ? undefined : onKeyDown}
       />
@@ -551,11 +558,11 @@ export function FleetMap({
             )}
             <LocationStatus />
           </div>
-          <MapLegend level={level} />
+          <MapLegend level={level} trafficSource={traffic.source} />
           {hover && <HexTooltip hover={hover} />}
         </>
       )}
-      {place && <Attribution />}
+      {place && <Attribution tomtom={traffic.source === "tomtom"} />}
     </div>
   );
 }
@@ -590,7 +597,7 @@ function LocationStatus() {
   );
 }
 
-function Attribution() {
+function Attribution({ tomtom }: { tomtom: boolean }) {
   const link = "hover:text-foreground hover:underline";
   return (
     <p className="absolute right-0 bottom-0 bg-card/80 px-1.5 py-0.5 text-[10px] text-muted-foreground">
@@ -603,6 +610,14 @@ function Attribution() {
       <a className={link} href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">
         © OpenStreetMap contributors
       </a>
+      {tomtom && (
+        <>
+          {" "}
+          <a className={link} href="https://www.tomtom.com" target="_blank" rel="noreferrer">
+            Traffic © TomTom
+          </a>
+        </>
+      )}
     </p>
   );
 }
@@ -654,7 +669,13 @@ function HexTooltip({ hover }: { hover: Hover }) {
   );
 }
 
-function MapLegend({ level }: { level: ClusterLevel }) {
+function MapLegend({
+  level,
+  trafficSource,
+}: {
+  level: ClusterLevel;
+  trafficSource: "tomtom" | "simulated";
+}) {
   return (
     <div className="absolute bottom-3 left-3 hidden flex-wrap items-center gap-x-4 gap-y-1 border bg-card px-3 py-1.5 text-[11px] text-muted-foreground sm:flex">
       <span className="flex items-center gap-1.5">
@@ -673,6 +694,10 @@ function MapLegend({ level }: { level: ClusterLevel }) {
           <LegendLine color={COLOR.critical} label="Quarantined" dashed />
           <LegendLine color={ZONE_COLOR.speed_limit} label="Speed zone" dashed />
           <LegendLine color={ZONE_COLOR.low_emission} label="Low emission zone" dashed />
+          <span className="flex items-center gap-1.5">
+            <span aria-hidden className="size-2 rotate-45 border" style={{ borderColor: COLOR.warning }} />
+            {trafficSource === "tomtom" ? "Live traffic incident" : "Traffic incident (simulated)"}
+          </span>
         </>
       )}
     </div>

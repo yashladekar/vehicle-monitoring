@@ -34,7 +34,12 @@ export const rolloutStageEnum = pgEnum("ota_stage", [
 export const orderStatusEnum = pgEnum("garage_order_status", ["booked", "completed", "cancelled"]);
 export const approvalRoleEnum = pgEnum("approval_role", ["homologation", "cybersecurity"]);
 export const geofenceKindEnum = pgEnum("geofence_kind", ["speed_limit", "low_emission"]);
-export const hazardKindEnum = pgEnum("hazard_kind", ["pothole", "black_ice", "debris"]);
+export const hazardKindEnum = pgEnum("hazard_kind", [
+  "pothole",
+  "black_ice",
+  "debris",
+  "waterlogging",
+]);
 
 const createdAt = () => timestamp("created_at", { withTimezone: true }).defaultNow().notNull();
 

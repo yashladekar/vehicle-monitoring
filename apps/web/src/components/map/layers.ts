@@ -10,10 +10,14 @@ import {
   type H3Cluster,
   coverageMetros,
   type Hazard,
+  HAZARD_RADIUS_M,
   metroClusters,
   parentCell,
   type Point,
+  ROAD_INCIDENT_LABEL,
+  type RoadIncident,
 } from "@vehicle-monitoring/voc-core";
+import { hashString } from "@vehicle-monitoring/voc-core/random";
 
 import {
   facesSignal,
@@ -489,6 +493,46 @@ const label = (
   ctx.fillText(text, x, y);
 };
 
+/** Outline of the area a hazard message covers. Uneven, but the same every time for one cell. */
+export function hazardOutline({ kind, cell, lat, lng }: Hazard): Point[] {
+  const centre = fromLatLng(lat, lng);
+  const turn = (hashString(cell) % 628) / 100;
+  return Array.from({ length: 16 }, (_, i) => {
+    const a = (i / 16) * Math.PI * 2;
+    const r = HAZARD_RADIUS_M[kind] * (1 + 0.14 * Math.sin(a * 3 + turn) + 0.08 * Math.cos(a * 2 - turn));
+    return { x: centre.x + Math.cos(a) * r, y: centre.y + Math.sin(a) * r };
+  });
+}
+
+/** Accidents, roadworks and the like: diamonds, so they never look like a car's hazard report. */
+export function drawRoadIncidents(
+  ctx: CanvasRenderingContext2D,
+  incidents: RoadIncident[],
+  project: Project,
+  k: number,
+) {
+  for (const incident of incidents) {
+    const p = project(fromLatLng(incident.lat, incident.lng));
+    const color =
+      incident.kind === "accident" || incident.kind === "closure" ? COLOR.critical : COLOR.warning;
+    const size = k > 0.05 ? 9 : 6;
+    ctx.fillStyle = COLOR.ground;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y - size);
+    ctx.lineTo(p.x + size, p.y);
+    ctx.lineTo(p.x, p.y + size);
+    ctx.lineTo(p.x - size, p.y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = color;
+    ctx.fillRect(p.x - size * 0.35, p.y - 1, size * 0.7, 2);
+    if (k > 0.13) label(ctx, ROAD_INCIDENT_LABEL[incident.kind], p.x + 15, p.y, color);
+  }
+}
+
 export function drawHazards(
   ctx: CanvasRenderingContext2D,
   hazards: Hazard[],
@@ -498,6 +542,24 @@ export function drawHazards(
 ) {
   for (const h of hazards) {
     const p = project(fromLatLng(h.lat, h.lng));
+    if (HAZARD_RADIUS_M[h.kind] * k > 5) {
+      ctx.beginPath();
+      for (const corner of hazardOutline(h)) {
+        const at = project(corner);
+        ctx.lineTo(at.x, at.y);
+      }
+      ctx.closePath();
+      ctx.fillStyle = COLOR.warning;
+      ctx.globalAlpha = 0.16;
+      ctx.fill();
+      ctx.globalAlpha = 0.8;
+      ctx.strokeStyle = COLOR.warning;
+      ctx.lineWidth = 1.2;
+      ctx.setLineDash([5, 4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
+    }
     ctx.fillStyle = COLOR.ground;
     ctx.strokeStyle = COLOR.warning;
     ctx.lineWidth = 1.6;

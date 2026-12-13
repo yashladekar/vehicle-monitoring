@@ -2,10 +2,10 @@
 
 import { cn } from "@vehicle-monitoring/ui/lib/utils";
 import { DTC_CATALOG, HERO_FLEET, shortCell } from "@vehicle-monitoring/voc-core";
-import { CheckCircle2, OctagonAlert, TriangleAlert, Wrench } from "lucide-react";
+import { CheckCircle2, OctagonAlert, Siren, TriangleAlert, Wrench } from "lucide-react";
 
 import { formatAgo, formatClock } from "@/lib/format";
-import type { SimEventKind } from "@/simulation/protocol";
+import type { EcallState, SimEventKind } from "@/simulation/protocol";
 import { type IncidentRecord, useSim } from "@/simulation/store";
 
 import { useVoc } from "./voc-provider";
@@ -13,6 +13,7 @@ import { useVoc } from "./voc-provider";
 const EVENT_LABEL: Record<SimEventKind, string> = {
   info: "Vehicle",
   security: "Security",
+  ecall: "eCall",
   v2v: "V2V",
   v2n: "V2N",
   v2i: "V2I",
@@ -21,9 +22,19 @@ const EVENT_LABEL: Record<SimEventKind, string> = {
   service: "Service",
 };
 
+/** What the emergency call has reached, shown on the collision it belongs to. */
+const ECALL_LABEL: Record<EcallState["phase"], string> = {
+  detected: "Placing eCall",
+  sent: "eCall sent",
+  answered: "eCall answered",
+  dispatched: "Help on the way",
+  cleared: "Scene cleared",
+};
+
 export function IncidentFeed() {
   const incidents = useSim((s) => s.incidents);
   const events = useSim((s) => s.events);
+  const ecalls = useSim((s) => s.snapshot?.ecalls);
   const now = useSim((s) => Math.floor(s.snapshot?.timeS ?? 0));
   const { selectedId, select } = useVoc();
 
@@ -66,6 +77,11 @@ export function IncidentFeed() {
             key={i.id}
             incident={i}
             now={now}
+            ecall={
+              i.dtc === "B0001" && i.status !== "resolved"
+                ? ecalls?.find((e) => e.vehicleId === i.vehicleId)?.phase
+                : undefined
+            }
             selected={i.vehicleId === selectedId}
             onSelect={() => select(i.vehicleId)}
           />
@@ -96,11 +112,13 @@ export function IncidentFeed() {
 function IncidentRow({
   incident,
   now,
+  ecall,
   selected,
   onSelect,
 }: {
   incident: IncidentRecord;
   now: number;
+  ecall?: EcallState["phase"];
   selected: boolean;
   onSelect: () => void;
 }) {
@@ -143,6 +161,12 @@ function IncidentRow({
           <span className="mt-0.5 block text-xs leading-snug text-muted-foreground">
             {DTC_CATALOG[dtc].title}
           </span>
+          {ecall && (
+            <span className="mt-1.5 inline-flex items-center gap-1.5 border border-critical px-1.5 py-0.5 text-[11px] font-medium text-critical">
+              <Siren aria-hidden className="size-3" />
+              {ECALL_LABEL[ecall]}
+            </span>
+          )}
           <span className="mt-1 block text-[11px] text-muted-foreground">
             {status === "open" ? (severity === "critical" ? "Critical" : "Warning") : status === "scheduled" ? "Service booked" : "Resolved"}
             , zone {shortCell(incident.district)}

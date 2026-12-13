@@ -6,12 +6,20 @@ import { h3CellSchema } from "./geo";
 /** Direct radio range between vehicles, in metres. */
 export const V2V_RANGE_M = 800;
 
-export const hazardKindSchema = z.enum(["pothole", "black_ice", "debris"]);
+export const hazardKindSchema = z.enum(["pothole", "black_ice", "debris", "waterlogging"]);
 export type HazardKind = z.infer<typeof hazardKindSchema>;
 export const HAZARD_LABEL: Record<HazardKind, string> = {
   pothole: "Pothole",
   black_ice: "Black ice",
   debris: "Debris on road",
+  waterlogging: "Waterlogged road",
+};
+/** How far the danger reaches from the reported point: the area in a DENM hazard message. */
+export const HAZARD_RADIUS_M: Record<HazardKind, number> = {
+  pothole: 12,
+  black_ice: 45,
+  debris: 18,
+  waterlogging: 40,
 };
 
 /** V2N cloud hazard memory entry, tagged to a street-level cell. */

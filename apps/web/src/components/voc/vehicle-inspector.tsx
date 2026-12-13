@@ -218,6 +218,7 @@ function describePart(part: TwinPart, v: VehicleState, d: VehicleDetail) {
   const coolant =
     d.vss["Vehicle.Powertrain.CombustionEngine.ECT"] ??
     d.vss["Vehicle.Powertrain.ElectricMotor.CoolantTemperature"];
+  const motor = d.vss["Vehicle.Powertrain.ElectricMotor.Temperature"];
   const ecu = (id: string) => d.ecus.find((e) => e.id === id)?.state ?? "ok";
   switch (part) {
     case "gateway_ecu":
@@ -225,7 +226,9 @@ function describePart(part: TwinPart, v: VehicleState, d: VehicleDetail) {
         ? `Blocking ${formatCount(d.blockedFramesPerSec)} injected frames a second. Nothing forged is crossing to other domains.`
         : `Routing ${formatCount(d.framesPerSec)} frames a second. No frames rejected.`;
     case "engine_ecm":
-      return `${ECU_NAMES.ECM} is ${ecu("ECM")}. Coolant is at ${Math.round(coolant ?? 0)} °C.`;
+      return `${ECU_NAMES.ECM} is ${ecu("ECM")}. Coolant is at ${Math.round(coolant ?? 0)} °C.${
+        motor === undefined ? "" : ` Inverter is at ${Math.round(motor)} °C.`
+      }`;
     case "hv_battery":
       return `Battery is at ${Math.round(v.batteryTempC)} °C with ${Math.round(d.vss["Vehicle.Powertrain.Battery.StateOfCharge"] ?? 0)}% charge.${
         v.charging
@@ -236,6 +239,12 @@ function describePart(part: TwinPart, v: VehicleState, d: VehicleDetail) {
       return `Valve wear is ${Math.round(d.wear.coolingValve * 100)}%. Coolant is at ${Math.round(coolant ?? 0)} °C.`;
     case "esc_brakes":
       return `${ECU_NAMES.ESC} is ${ecu("ESC")}. Pad wear is ${Math.round(d.wear.brakePads * 100)}%, ABS ${d.vss["Vehicle.ADAS.ABS.IsEnabled"] ? "ready" : "disabled"}.`;
+    case "front_left_tyre":
+      return `Pressure is ${Math.round(d.vss["Vehicle.Chassis.Axle.Row1.Wheel.Left.Tire.Pressure"] ?? 0)} kPa, normal is 230. Tyre wear is ${Math.round(d.wear.tyres * 100)}%.`;
+    case "airbag_module":
+      return v.crashed
+        ? "The airbags have gone off and need replacing. The car called for help on its own."
+        : `${ECU_NAMES.ACU} is ${ecu("ACU")}. It places an emergency call on its own after a collision.`;
     case "front_radar":
       return `Radar is clear. ${d.v2vPeers} ${d.v2vPeers === 1 ? "car is" : "cars are"} within the 800 m V2V range.`;
   }
@@ -413,8 +422,14 @@ function Remediation({ vehicle }: { vehicle: VehicleState }) {
           <Button
             variant="outline"
             size="sm"
-            disabled={stopping || (vehicle.live && !vehicle.parkRequested)}
-            title={vehicle.live ? "A real car cannot be stopped from here" : undefined}
+            disabled={stopping || vehicle.crashed || (vehicle.live && !vehicle.parkRequested)}
+            title={
+              vehicle.crashed
+                ? "It cannot drive until the airbags are replaced"
+                : vehicle.live
+                  ? "A real car cannot be stopped from here"
+                  : undefined
+            }
             onClick={() =>
               simulation.send({
                 type: vehicle.parkRequested ? "resume" : "safe_stop",

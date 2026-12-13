@@ -12,6 +12,7 @@ import {
   childClusters,
   districtCellSchema,
   DTC_CATALOG,
+  demoCentre,
   dtcCodeSchema,
   H3_RES,
   h3CellSchema,
@@ -19,6 +20,7 @@ import {
   hazardSchema,
   metroClusters,
   parentCell,
+  simulatedIncidents,
 } from "@vehicle-monitoring/voc-core";
 import { TRPCError } from "@trpc/server";
 import { and, count, desc, eq, sql } from "drizzle-orm";
@@ -27,6 +29,7 @@ import { z } from "zod";
 
 import { demoProcedure, requireVehicle, vehicleProcedure } from "../demo";
 import { router } from "../index";
+import { liveIncidents } from "../traffic";
 
 const clusterInput = z
   .object({
@@ -144,8 +147,47 @@ export const fleetRouter = router({
           sql`${incidents.status} <> 'resolved'`,
         ),
       );
+    // The repair is no longer needed, and an open booking would block the next one.
+    await ctx.db
+      .update(garageOrders)
+      .set({ status: "cancelled" })
+      .where(
+        and(
+          eq(garageOrders.incidentId, input.id),
+          eq(garageOrders.demoSessionId, input.demoSessionId),
+          eq(garageOrders.status, "booked"),
+        ),
+      );
     return { ok: true };
   }),
+
+  /**
+   * Accidents and roadworks around a place, from TomTom when the server has a key. The demo city
+   * does not exist, so without a centre they are always simulated.
+   */
+  liveIncidents: demoProcedure
+    .input(
+      z.object({
+        centre: z
+          .object({ lat: z.number().min(-85).max(85), lng: z.number().min(-180).max(180) })
+          .optional(),
+      }),
+    )
+    .query(async ({ ctx, input: { centre } }) => {
+      if (centre && ctx.trafficApiKey)
+        try {
+          return {
+            source: "tomtom" as const,
+            incidents: await liveIncidents(ctx.trafficApiKey, centre),
+          };
+        } catch (error) {
+          console.warn("Live traffic is unavailable:", error instanceof Error ? error.message : error);
+        }
+      return {
+        source: "simulated" as const,
+        incidents: simulatedIncidents(centre ?? demoCentre(), Date.now()),
+      };
+    }),
 
   listHazards: demoProcedure.query(({ ctx, input }) =>
     ctx.db

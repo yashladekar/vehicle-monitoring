@@ -5,6 +5,10 @@ A software-only connected-vehicle digital twin: a fleet operations console and a
 - **CAN spoof attack**: an unknown node floods `0x0C0`, the gateway quarantines the car (U0100), a moving OTA is refused with UDS NRC `0x22`, the release is signed off, and a canary rollout patches the zone once the car is in Park.
 - **Cooling valve drift**: P0118 drops the driver's health score; they reserve the VIN-matched part, book a garage and recover.
 - **Tunnel dead zone**: a platoon loses the cloud, brakes over V2V, buffers its telemetry and syncs it at the exit.
+- **Junction collision**: the driver's car crashes at a signalled junction (B0001) and places an automatic eCall. The cars behind stop on its V2V brake warning (EEBL), other traffic takes another road, and the scene is cleared after 45 seconds.
+- **Waterlogged road**: a car hits a hole under water. The shock and wheel slip show in its signals, the area is shared as a V2X hazard message (DENM), and the driver app warns the car behind.
+- **Flyover breakdown**: a tyre loses pressure, or on the next run the inverter overheats, on a raised road. The car limits its speed, leaves the flyover before it stops, and a garage visit is booked.
+- **Red light violation**: a car runs a red light. Every car is checked at every stop line, and violations are listed under Zones.
 
 Fleet Command also has:
 
@@ -24,6 +28,16 @@ The app asks for your location and then runs the fleet on the real roads around 
 - Cars slow for bends, stop at lights that go green, yellow, red, and climb ramps onto flyovers. Deck heights are estimated from the OpenStreetMap `layer` tag, at 6.5 m per level.
 - Where OpenStreetMap has fewer than eight mapped traffic lights, the busiest junctions get one too. The dead zone scenario marks a stretch of real road as having no coverage; that gap is simulated.
 - Location needs HTTPS or localhost.
+
+## Accidents and traffic reports
+
+Diamonds on the map are accidents, roadworks and similar. Triangles are hazards reported by the fleet, with the affected area drawn around them.
+
+- Without a key the traffic reports are **simulated**, and the map legend says so. They stay the same for an hour in each area.
+- For real ones, create a free [TomTom](https://developer.tomtom.com) key and set `TRAFFIC_API_KEY` in `apps/server/.env`. The key stays on the server. If TomTom fails, the app goes back to simulated reports.
+- TomTom receives a point rounded to about 1 km, never the exact position. Each area is asked for at most once every two minutes, and each server instance sends at most 20 requests a minute.
+- Traffic reports are shown on the map and in the driver app. They do not slow the simulated cars.
+- The eCall is part of the simulation. **No emergency service is ever contacted.**
 
 ## Telemetry detail and real cars
 
@@ -79,6 +93,8 @@ Resetting the demo does not erase SOC history.
 | `apps/web/src/simulation/trace.ts` | Replays the modelled drives on top of the smooth signals |
 | `apps/web/src/components/{map,twin,voc,driver}` | H3 map, 3D X-ray twin, Fleet Command and Driver Companion |
 | `apps/soc` | The SOC app, served under `/soc` |
+| `apps/web/src/simulation/staging.ts` | Finds junctions, flyovers and open roads to run the scenarios on |
+| `packages/api/src/traffic.ts` | Real traffic incidents from TomTom |
 | `packages/api/src/routers` | tRPC `fleet`, `vehicle`, `ota`, `geofence`, `service`, `security` and `soc` procedures |
 | `packages/db/src/schema/voc.ts` | Incidents, rollouts, release sign-offs, geofences, garage orders, health passports, hazard zones and the newest real-car readings |
 | `packages/db/src/schema/soc.ts` | SOC roles, alerts, response actions and the event log |

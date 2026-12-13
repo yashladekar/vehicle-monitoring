@@ -34,6 +34,9 @@ import {
   LIVE_STALE_MS,
   type LiveSample,
   HAZARD_LABEL,
+  LIMP_DTCS,
+  LIMP_KPH,
+  type RoadIncident,
   HEARTBEAT_BYTES,
   HEARTBEAT_INTERVAL_MS,
   HERO_FLEET,
@@ -71,7 +74,9 @@ import {
 import type {
   BlackBoxSample,
   CorridorState,
+  EcallState,
   GeofenceViolation,
+  RedLightViolation,
   RolloutState,
   ScenarioId,
   ScenarioState,
@@ -87,7 +92,16 @@ import type {
   VehicleStatus,
   WaveSample,
 } from "./protocol";
+import { SCENARIO_STEPS } from "./protocol";
 import { signalFor, type SignalPriority, signalPriority } from "./signals";
+import {
+  flyoverStage,
+  junctionStage,
+  laneKey,
+  type PathStep,
+  roadStage,
+  type Stage,
+} from "./staging";
 import { type DriveSignals, mixSignals, TracePlayer, withTexture } from "./trace";
 
 export const STEP_S = 0.2;
@@ -113,7 +127,6 @@ const MAX_OPEN_FAULTS = 4;
 const HEALTHY_VALVE_WEAR = 0.24;
 const FAILED_VALVE_WEAR = 0.93;
 
-type PathStep = { edge: number; dir: 1 | -1 };
 /** Convoy members share one path, so followers take every turn the leader takes. */
 type Path = { steps: PathStep[]; allowTunnel: boolean };
 type Role = "free" | "driver" | "spoof_convoy" | "tunnel_convoy" | "charger";
@@ -174,6 +187,15 @@ type Car = {
   history: BlackBoxSample[];
   capture: { reason: string; triggerS: number } | null;
   wearPredicted: boolean;
+  /** What a staged car is about to do. */
+  script: "crash" | "run_red" | { strikeAt: number; edge: number } | null;
+  crash: Crash | null;
+  /** A fault on its way that has not been stored yet. */
+  failing: DtcCode | null;
+  tyreKpa: number;
+  motorTempC: number;
+  /** When a wheel last hit something, for the suspension shock and slip that follow. */
+  joltS: number;
   trace: TracePlayer;
   /** Gear and time left in the current shift, used while replaying traces. */
   ratio: number;
@@ -183,6 +205,17 @@ type Car = {
   previousDrive: DriveSignals;
   /** Newest readings from a real car, and the wall-clock time they expire. */
   live: { sample: LiveSample; until: number } | null;
+};
+
+type Crash = {
+  timeS: number;
+  speedKph: number;
+  lane: PathStep;
+  phase: EcallState["phase"];
+  /** Cars behind at the moment of impact. */
+  trailing: string[];
+  /** Others can get past slowly, where turning around is not allowed. */
+  passable: boolean;
 };
 
 const STILL: DriveSignals = {
@@ -200,9 +233,29 @@ const STEERING_RATIO = 15;
 /** Brake pressure, and the share of pedal travel, for each m/s² of braking. */
 const BAR_PER_MPS2 = 11;
 const PEDAL_PER_MPS2 = 14;
+const MAX_BRAKE_BAR = 120;
 /** What a driver holds the brake at while waiting. */
 const HOLD_BAR = 13;
 const SHIFT_S = 0.4;
+
+/** Deceleration of an impact: well beyond the 0.8 g that marks one, and beyond any brakes. */
+const CRASH_MPS2 = 28;
+const CRASH_G = CRASH_MPS2 / GRAVITY;
+const CRASH_MIN_MPS = 6;
+/** Seconds after the impact at which each part of the emergency call happens. */
+const ECALL_AT = { sent: 1.5, answered: 5, dispatched: 9, cleared: 45 } as const;
+const TURN_BACK_AFTER_S = 6;
+const PASS_AFTER_S = 14;
+const TYRE_KPA = 230;
+const LOW_TYRE_KPA = 150;
+const FLAT_TYRE_KPA = 95;
+const COOL_MOTOR_C = 60;
+const HOT_MOTOR_C = 125;
+const JOLT_G = 1.7;
+const JOLT_S = 1.4;
+/** Slower than this, crossing on red is creeping over the line rather than running it. */
+const RED_LIGHT_MIN_MPS = 15 / 3.6;
+const MAX_RED_LIGHTS = 30;
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 const pedalTravel = (bar: number) => clamp((bar / BAR_PER_MPS2) * PEDAL_PER_MPS2, 0, 100);
@@ -236,6 +289,11 @@ export class SimulationEngine {
   private zonesByCell = new Map<string, Geofence[]>();
   private violations: GeofenceViolation[] = [];
   private alerts: SecurityAlert[] = [];
+  private redLights: RedLightViolation[] = [];
+  /** Lanes blocked by an accident. */
+  private closed = new Set<string>();
+  private priorityChangedS = -Infinity;
+  private breakdowns = 0;
   private corridors: CorridorState[] = [];
   private priority: SignalPriority = new Map();
   /** Closest bumper-to-bumper distance between convoy cars during the tunnel run. */
@@ -368,6 +426,12 @@ export class SimulationEngine {
         history: [],
         capture: null,
         wearPredicted: false,
+        script: null,
+        crash: null,
+        failing: null,
+        tyreKpa: TYRE_KPA,
+        motorTempC: COOL_MOTOR_C,
+        joltS: -Infinity,
         trace: new TracePlayer(createRandom(hashString(spec.id))),
         ratio: 1,
         shiftLeft: 0,
@@ -393,6 +457,10 @@ export class SimulationEngine {
     this.wave = [];
     this.violations = [];
     this.alerts = [];
+    this.redLights = [];
+    this.closed.clear();
+    this.priorityChangedS = -Infinity;
+    this.breakdowns = 0;
     this.build();
     this.setGeofences([]);
     this.resetCorridors();
@@ -444,7 +512,7 @@ export class SimulationEngine {
       }
       case "safe_stop": {
         const car = this.byId.get(command.vehicleId);
-        if (!car || car.parkRequested) break;
+        if (!car || car.parkRequested || car.crash) break;
         if (car.live) {
           this.event("info", car, "This is a real car, so it cannot be stopped from here");
           break;
@@ -457,6 +525,8 @@ export class SimulationEngine {
         const car = this.byId.get(command.vehicleId);
         if (!car || car.role === "charger") break;
         if (car.flashing) this.event("ota", car, "Update in progress. Vehicle must stay in Park.");
+        else if (car.crash)
+          this.event("info", car, "The airbags have gone off, so this car cannot drive until it is repaired");
         else this.release(car);
         break;
       }
@@ -498,6 +568,8 @@ export class SimulationEngine {
         this.event("service", car, `Service booked for ${command.dtc}`);
         if (command.dtc === "P0118" && car.role === "driver")
           this.completeStep("cooling_drift", "booked");
+        if (LIMP_DTCS.includes(command.dtc) && this.scenario?.vehicleId === car.spec.id)
+          this.completeStep("breakdown", "ticket");
         break;
       }
       case "service_completed": {
@@ -508,6 +580,8 @@ export class SimulationEngine {
         this.event("service", car, `Repair completed, ${command.dtc} cleared`);
         if (command.dtc === "P0118" && car.role === "driver")
           this.completeStep("cooling_drift", "serviced");
+        if (LIMP_DTCS.includes(command.dtc) && this.scenario?.vehicleId === car.spec.id)
+          this.completeStep("breakdown", "serviced");
         break;
       }
       case "restore":
@@ -520,6 +594,7 @@ export class SimulationEngine {
         const corridor = this.corridors.find((c) => c.id === command.corridorId);
         if (!corridor || corridor.priority === command.enabled) break;
         corridor.priority = command.enabled;
+        this.priorityChangedS = this.timeS;
         corridor.baselineKph = command.enabled ? corridor.meanKph : null;
         this.priority = signalPriority(
           this.network,
@@ -577,7 +652,7 @@ export class SimulationEngine {
     if (!car || car.role === "charger" || left <= 0) return;
     if (!car.live) {
       this.event("info", car, "Live data from a real car connected");
-      if (!car.flashing) this.release(car);
+      if (!car.flashing && !car.crash) this.release(car);
     }
     car.live = { sample, until: this.now() + left };
   }
@@ -600,6 +675,21 @@ export class SimulationEngine {
         car.wear.coolingValve = FAILED_VALVE_WEAR;
         car.driftFrom = this.timeS - 60;
       }
+      if (dtc === "C0750") car.tyreKpa = FLAT_TYRE_KPA;
+      if (LIMP_DTCS.includes(dtc)) car.parkRequested = true;
+      if (dtc === "B0001") {
+        car.crash = {
+          timeS: this.timeS,
+          speedKph: 0,
+          lane: car.path.steps[car.step]!,
+          phase: "cleared",
+          trailing: [],
+          passable: true,
+        };
+        car.speed = 0;
+        car.parkRequested = true;
+        car.pulledOver = true;
+      }
       if (dtc === "U0100") {
         car.attackFor = 60;
         car.attackKind = "flood";
@@ -610,6 +700,11 @@ export class SimulationEngine {
   }
 
   private startScenario(id: ScenarioId) {
+    // One story at a time: an accident still on the road is cleared first.
+    for (const car of this.cars) {
+      this.clearScene(car);
+      car.script = null;
+    }
     if (id === "can_spoof") {
       const car = this.leader("spoof_convoy");
       this.heal(car);
@@ -625,9 +720,11 @@ export class SimulationEngine {
       this.begin(id, car);
       this.inject(car, "P0118");
       this.completeStep(id, "drift");
-    } else {
-      this.stageTunnelConvoy();
-    }
+    } else if (id === "tunnel") this.stageTunnelConvoy();
+    else if (id === "collision") this.stageCollision();
+    else if (id === "road_hazard") this.stageRoadHazard();
+    else if (id === "breakdown") this.stageBreakdown();
+    else this.stageRedLight();
   }
 
   private stageTunnelConvoy() {
@@ -636,32 +733,7 @@ export class SimulationEngine {
       steps: this.network.tunnelRoute.map((edge) => ({ edge, dir: 1 })),
       allowTunnel: false,
     };
-    const onRoute = new Set(this.network.tunnelRoute);
-    // Clear the route first so the convoy never lands on top of another car. Cars that share a
-    // path move together, which keeps the other convoy intact.
-    const inTheWay = new Set(
-      this.cars
-        .filter(
-          (c) =>
-            c.role !== "tunnel_convoy" &&
-            !c.pulledOver &&
-            this.dirOf(c) === 1 &&
-            onRoute.has(this.edgeOf(c).id),
-        )
-        .map((c) => c.path),
-    );
-    for (const old of inTheWay) {
-      const moved: Path = { steps: [this.longestQuietEdge()], allowTunnel: old.allowTunnel };
-      this.cars
-        .filter((c) => c.path === old)
-        .forEach((car, i) => {
-          car.path = moved;
-          car.step = 0;
-          car.s = 200 - i * 34;
-          car.history = [];
-          this.place(car);
-        });
-    }
+    this.clearRoute(path.steps, convoy);
 
     const approach = this.network.edges[path.steps[0]!.edge]!;
     convoy.forEach((car, i) => {
@@ -683,6 +755,398 @@ export class SimulationEngine {
     this.begin("tunnel", convoy[0]!);
     this.completeStep("tunnel", "approach");
     this.event("info", convoy[0]!, `Convoy of five staged at the ${this.network.deadZoneName}`);
+  }
+
+  /**
+   * Moves other traffic away, so staged cars never land on top of it. Cars that share a path move
+   * together, which keeps the other convoys intact.
+   */
+  private clearRoute(steps: PathStep[], staged: Car[]) {
+    const route = new Set(steps.map(laneKey));
+    const inTheWay = new Set(
+      this.cars
+        .filter((c) => !staged.includes(c) && !c.pulledOver && route.has(this.laneOf(c)))
+        .map((c) => c.path),
+    );
+    for (const old of inTheWay) {
+      const moved: Path = { steps: [this.longestQuietEdge()], allowTunnel: old.allowTunnel };
+      this.cars
+        .filter((c) => c.path === old && !staged.includes(c))
+        .forEach((car, i) => {
+          car.path = moved;
+          car.step = 0;
+          car.s = 200 - i * 34;
+          car.history = [];
+          this.place(car);
+        });
+    }
+  }
+
+  /** Puts cars on the stage's route, each `at` metres from its start, already moving. */
+  private putOnStage({ steps }: Stage, staged: { car: Car; at: number }[]) {
+    this.clearRoute(
+      steps,
+      staged.map((x) => x.car),
+    );
+    for (const { car, at } of staged) {
+      let step = 0;
+      let s = Math.max(6, at);
+      while (step < steps.length - 1 && s >= this.network.edges[steps[step]!.edge]!.length)
+        s -= this.network.edges[steps[step++]!.edge]!.length;
+      car.path = { steps: [...steps], allowTunnel: false };
+      car.step = step;
+      car.s = s;
+      car.speed = Math.min(this.edgeOf(car).limitMps, 13);
+      car.steeringDeg = 0;
+      car.emergencyUntil = 0;
+      car.cautionUntil = 0;
+      car.pendingHazard = null;
+      // The recorder must not show the jump to the staging point as driving.
+      car.history = [];
+      car.capture = null;
+      this.place(car);
+    }
+  }
+
+  /** The driver's car, so the companion app has its part in the story. */
+  private driverForStage() {
+    const driver = this.leader("driver");
+    if (!driver.live) return driver;
+    this.event("info", driver, "A real car is driving this vehicle, so the scenario cannot use it");
+    return null;
+  }
+
+  /** An ordinary healthy car, for parts the driver's car does not play. */
+  private extra = () =>
+    this.cars.find(
+      (c) =>
+        c.role === "free" &&
+        !c.live &&
+        !c.parkRequested &&
+        !c.flashing &&
+        c.dtcs.length === 0 &&
+        c.attackFor === null,
+    );
+
+  private noStage(what: string) {
+    this.event("info", null, `There is no ${what} around here to run this scenario on`);
+  }
+
+  /** Scenarios happen close to the user, or to the driver's car in the demo city. */
+  private stageNear = () => this.network.focus ?? this.leader("driver");
+
+  private stageCollision() {
+    const car = this.driverForStage();
+    if (!car) return;
+    const metres = 125;
+    const stage = junctionStage(this.network, this.stageNear(), {
+      color: "green",
+      metres,
+      timeS: this.timeS,
+      priority: this.priority,
+    });
+    if (!stage) return this.noStage("junction with lights");
+    this.heal(car);
+    const behind = this.cars.filter((c) => c.role === "tunnel_convoy" && !c.live && !c.parkRequested);
+    const lead = stage.at - metres;
+    // As many as fit between the start of the run-up and the car in front.
+    const staged = [car, ...behind.slice(0, Math.max(0, Math.min(4, Math.floor((lead - 6) / 30))))];
+    this.putOnStage(
+      stage,
+      staged.map((c, i) => ({ car: c, at: lead - i * 30 })),
+    );
+    car.script = "crash";
+    this.begin("collision", car);
+    this.completeStep("collision", "approach");
+    this.event("info", car, `Approaching the junction with ${staged.length - 1} cars behind`);
+  }
+
+  private stageRoadHazard() {
+    const driver = this.driverForStage();
+    const car = this.extra();
+    if (!driver || !car) return;
+    const stage = roadStage(this.network, this.stageNear(), 480);
+    if (!stage) return this.noStage("open road");
+    this.heal(driver);
+    this.putOnStage(stage, [
+      { car, at: stage.at - 90 },
+      { car: driver, at: Math.min(stage.at - 125, Math.max(6, stage.at - 360)) },
+    ]);
+    const { edge } = stage.steps.at(-1)!;
+    car.script = { edge, strikeAt: this.network.edges[edge]!.length - 20 };
+    this.begin("road_hazard", car);
+    this.completeStep("road_hazard", "approach");
+    this.event("info", car, `Heading for a waterlogged stretch, with ${driver.spec.id} behind`);
+  }
+
+  private stageBreakdown() {
+    const car = this.driverForStage();
+    if (!car) return;
+    const stage = flyoverStage(this.network, 220) ?? roadStage(this.network, this.stageNear(), 300);
+    if (!stage) return this.noStage("flyover or open road");
+    this.heal(car);
+    this.putOnStage(stage, [{ car, at: stage.at }]);
+    // Alternates, so running it twice shows both faults.
+    const dtc = this.breakdowns++ % 2 === 0 ? "C0750" : "P0A7C";
+    this.begin("breakdown", car);
+    this.inject(car, dtc);
+    this.completeStep("breakdown", "failing");
+    const where = this.edgeOf(car).bridge ? "on the flyover" : "on the road, with no flyover nearby";
+    this.event(
+      "info",
+      car,
+      `${dtc === "C0750" ? "Front-left tyre is losing pressure" : "Drive inverter is overheating"} ${where}`,
+    );
+  }
+
+  private stageRedLight() {
+    const car = this.extra();
+    if (!car) return;
+    const metres = 110;
+    const stage = junctionStage(this.network, this.stageNear(), {
+      color: "red",
+      metres,
+      timeS: this.timeS,
+      priority: this.priority,
+    });
+    if (!stage) return this.noStage("junction with lights");
+    this.putOnStage(stage, [{ car, at: stage.at - metres }]);
+    car.script = "run_red";
+    this.begin("red_light", car);
+    this.completeStep("red_light", "approach");
+    this.event("v2i", car, "Not slowing down for the red light ahead");
+  }
+
+  // --- Accidents and road hazards --------------------------------------------
+
+  /** An impact: the car stops dead, calls for help and warns everyone around it. */
+  private collide(car: Car) {
+    if (car.crash) return;
+    if (car.live || car.speed < CRASH_MIN_MPS) {
+      this.event(
+        "info",
+        car,
+        car.live ? "This is a real car, so no collision is simulated" : "Too slow to simulate a collision",
+      );
+      return;
+    }
+    const lane = car.path.steps[car.step]!;
+    const behind = this.peersOf(car).filter((o) => {
+      const along = (o.x - car.x) * Math.cos(car.heading) + (o.y - car.y) * Math.sin(car.heading);
+      return (
+        !o.pulledOver &&
+        !o.live &&
+        along < 0 &&
+        along > -300 &&
+        Math.abs(angleDiff(o.heading, car.heading)) < 0.8
+      );
+    });
+    const kph = car.speed * 3.6;
+    car.script = null;
+    car.crash = {
+      timeS: this.timeS,
+      speedKph: kph,
+      lane,
+      phase: "detected",
+      trailing: behind.map((o) => o.spec.id),
+      passable: false,
+    };
+    car.emergencyUntil = this.timeS + 8;
+    this.closed.add(laneKey(lane));
+    this.storeFault(car, "B0001");
+    this.event("info", car, `Collision at ${Math.round(kph)} km/h, ${CRASH_G.toFixed(1)} g. Airbags deployed.`);
+    for (const o of behind) {
+      o.cautionUntil = this.timeS + 7;
+      o.peerAlerts++;
+    }
+    this.event(
+      "v2v",
+      car,
+      `Emergency brake warning (EEBL) sent directly to ${behind.length} trailing ${behind.length === 1 ? "car" : "cars"}`,
+    );
+    this.completeStep("collision", "impact");
+    this.rerouteAround(car);
+  }
+
+  /** Cars that were going to take the blocked lane plan another way from where they are. */
+  private rerouteAround(crashed: Car) {
+    const blocked = laneKey(crashed.crash!.lane);
+    let count = 0;
+    for (const car of this.cars) {
+      if (car === crashed || car.pulledOver) continue;
+      const at = car.path.steps.findIndex((s, i) => i > car.step && laneKey(s) === blocked);
+      if (at < 0) continue;
+      // Its own copy, because cars in a convoy share theirs and may already be past this point.
+      car.path = { ...car.path, steps: car.path.steps.slice(0, at) };
+      count++;
+    }
+    if (count === 0) return;
+    this.completeStep("collision", "rerouted");
+    this.event("v2n", null, `${count} ${count === 1 ? "car" : "cars"} sent around the accident`);
+  }
+
+  /** The last car waiting behind the accident turns around once the other side is free. */
+  private turnBack(crash: Crash, crashed: Car) {
+    const edge = this.network.edges[crash.lane.edge]!;
+    if (edge.oneway) return;
+    const { dir } = crash.lane;
+    const here = this.cars.filter((c) => !c.pulledOver && this.edgeOf(c) === edge);
+    const waiting = here
+      .filter((c) => this.dirOf(c) === dir && c.s < crashed.s && c.speed < 0.5 && !c.live)
+      .sort((a, b) => a.s - b.s);
+    const car = waiting[0];
+    if (!car) return;
+    const s = edge.length - car.s;
+    if (here.some((c) => this.dirOf(c) !== dir && c.s > s - 35 && c.s < s + 12)) return;
+    car.path = {
+      steps: [{ edge: edge.id, dir: dir === 1 ? -1 : 1 }],
+      allowTunnel: car.path.allowTunnel,
+    };
+    car.step = 0;
+    car.s = s;
+    this.place(car);
+    this.completeStep("collision", "rerouted");
+    this.event("v2n", car, "Turned around to avoid the accident");
+  }
+
+  private updateCrashes() {
+    for (const car of this.cars) {
+      const { crash } = car;
+      if (!crash || crash.phase === "cleared") continue;
+      const age = this.timeS - crash.timeS;
+      if (crash.phase === "detected" && age >= ECALL_AT.sent) {
+        crash.phase = "sent";
+        this.event("ecall", car, "eCall sent by the car with its position, heading, VIN and impact data");
+        this.completeStep("collision", "ecall");
+      } else if (crash.phase === "sent" && age >= ECALL_AT.answered) {
+        crash.phase = "answered";
+        this.event("ecall", car, "Emergency centre has a voice line to the car (simulated)");
+      } else if (crash.phase === "answered" && age >= ECALL_AT.dispatched) {
+        crash.phase = "dispatched";
+        this.event("ecall", car, "Ambulance and recovery truck on their way (simulated)");
+      }
+      this.checkTrailing(car, crash, age);
+      if (!crash.passable && age >= PASS_AFTER_S && this.network.edges[crash.lane.edge]!.oneway) {
+        crash.passable = true;
+        // In Park it is drawn at the side of the road, out of the way of the cars going past.
+        car.gear = "P";
+        this.event("v2n", car, "Moved to the side. Other cars pass slowly.");
+      }
+      if (age >= ECALL_AT.cleared) this.clearScene(car);
+      else if (age >= TURN_BACK_AFTER_S && this.stepCount % 5 === 0) this.turnBack(crash, car);
+    }
+  }
+
+  private checkTrailing(car: Car, crash: Crash, age: number) {
+    if (this.scenario?.id !== "collision" || this.scenario.done.includes("warned") || age < 2) return;
+    const trailing = crash.trailing.map((id) => this.byId.get(id)!);
+    if (trailing.some((c) => c.speed > 6.5)) return;
+    this.completeStep("collision", "warned");
+    const gaps = trailing
+      .filter((c) => this.laneOf(c) === laneKey(crash.lane) && c.s < car.s)
+      .map((c) => car.s - c.s - CAR_LENGTH_M);
+    this.event(
+      "v2v",
+      car,
+      gaps.length > 0
+        ? `Trailing cars slowed in time. Closest gap ${Math.min(...gaps).toFixed(0)} m`
+        : "Trailing cars slowed in time",
+    );
+  }
+
+  /** The car is taken off the road, where it waits for its repair. */
+  private clearScene(car: Car) {
+    const { crash } = car;
+    if (!crash || crash.phase === "cleared") return;
+    crash.phase = "cleared";
+    this.reopen(crash);
+    car.speed = 0;
+    car.parkRequested = true;
+    car.pulledOver = true;
+    this.event("ecall", car, "Scene cleared. The road is open again.");
+    for (const { id } of SCENARIO_STEPS.collision) this.completeStep("collision", id);
+  }
+
+  private reopen(crash: Crash) {
+    const lane = laneKey(crash.lane);
+    const blocked = this.cars.some(
+      (c) => c.crash && c.crash !== crash && c.crash.phase !== "cleared" && laneKey(c.crash.lane) === lane,
+    );
+    if (!blocked) this.closed.delete(lane);
+  }
+
+  /** The wheel drops into a hole under the water: a shock in the suspension, then slip. */
+  private strike(car: Car) {
+    car.script = null;
+    car.joltS = this.timeS;
+    const hazard = this.makeHazard("waterlogging", car, car);
+    this.hazards = this.hazards.filter((h) => h.kind !== hazard.kind || h.cell !== hazard.cell);
+    car.pendingHazard = hazard;
+    this.capture(car, `Suspension shock of ${JOLT_G} g on a waterlogged road`);
+    this.event("info", car, `Hit a hole under water: ${JOLT_G} g through the suspension, then the wheel slipped`);
+    this.completeStep("road_hazard", "strike");
+  }
+
+  private updateRoadHazardScenario() {
+    const { scenario } = this;
+    if (scenario?.id !== "road_hazard" || !scenario.done.includes("strike")) return;
+    if (scenario.done.includes("warned")) return;
+    const hazard = this.hazards.findLast(
+      (h) => h.kind === "waterlogging" && h.reportedBy === scenario.vehicleId,
+    );
+    if (!hazard) return;
+    this.completeStep("road_hazard", "denm");
+    const driver = this.leader("driver");
+    const at = fromLatLng(hazard.lat, hazard.lng);
+    const limit = this.edgeOf(driver).limitMps;
+    if (Math.hypot(at.x - driver.x, at.y - driver.y) > 180 || driver.speed > limit * 0.68) return;
+    this.completeStep("road_hazard", "warned");
+    this.event("v2n", driver, "Warned about the waterlogged road and slowed down before reaching it");
+  }
+
+  /** Checked as a car passes the stop line, whichever car it is. */
+  private checkRedLight(car: Car, edge: RoadEdge, dir: 1 | -1) {
+    // Priority moves the phases at once, so a car already at the line may get no yellow.
+    if (car.live || car.speed < RED_LIGHT_MIN_MPS || this.timeS - this.priorityChangedS < 5) return;
+    const nodeId = dir === 1 ? edge.b : edge.a;
+    const { heading } = pointOnEdge(edge, edge.length, dir);
+    if (signalFor(this.network, nodeId, heading, this.timeS, this.priority).color !== "red") return;
+    if (car.script === "run_red") car.script = null;
+    const speedKph = car.speed * 3.6;
+    this.redLights = [
+      {
+        id: crypto.randomUUID(),
+        vehicleId: car.spec.id,
+        speedKph,
+        road: edge.name ?? null,
+        timeS: this.timeS,
+      },
+      ...this.redLights,
+    ].slice(0, MAX_RED_LIGHTS);
+    this.capture(car, `Crossed a red light at ${Math.round(speedKph)} km/h`);
+    this.event("v2i", car, `Crossed a red light at ${Math.round(speedKph)} km/h`);
+
+    const node = this.network.nodes[nodeId]!;
+    const near = this.peersOf(car).filter((o) => {
+      const dx = node.x - o.x;
+      const dy = node.y - o.y;
+      const towards = dx * Math.cos(o.heading) + dy * Math.sin(o.heading) > 0;
+      return !o.pulledOver && towards && Math.hypot(dx, dy) < 150;
+    });
+    for (const o of near) {
+      o.cautionUntil = Math.max(o.cautionUntil, this.timeS + 3);
+      o.peerAlerts++;
+    }
+    this.event(
+      "v2v",
+      car,
+      near.length === 0
+        ? "Junction warning sent. No other car was approaching."
+        : `Junction warning sent to ${near.length} approaching ${near.length === 1 ? "car" : "cars"}`,
+    );
+    if (this.scenario?.vehicleId !== car.spec.id) return;
+    this.completeStep("red_light", "crossed");
+    this.completeStep("red_light", "warned");
   }
 
   private leader = (role: Role) => this.cars.find((c) => c.role === role)!;
@@ -716,6 +1180,9 @@ export class SimulationEngine {
     car.firmware = BASE_FIRMWARE;
     car.uds = [];
     car.diag = newDiagState();
+    car.failing = null;
+    car.tyreKpa = TYRE_KPA;
+    car.motorTempC = COOL_MOTOR_C;
     if (car.role !== "charger") this.release(car);
   }
 
@@ -732,6 +1199,8 @@ export class SimulationEngine {
     if (car.dtcs.includes(dtc) || !DTC_CATALOG[dtc].powertrains.includes(car.spec.powertrain))
       return;
     if (dtc === "P0118") car.driftFrom ??= this.timeS;
+    else if (dtc === "B0001") this.collide(car);
+    else if (LIMP_DTCS.includes(dtc)) car.failing = dtc;
     else if (dtc === "U0100") {
       if (car.attackFor === null) this.beginAttack(car, "flood");
     } else this.storeFault(car, dtc);
@@ -841,6 +1310,16 @@ export class SimulationEngine {
     if (!car.dtcs.includes(dtc)) return;
     car.dtcs = car.dtcs.filter((d) => d !== dtc);
     this.emit({ type: "incident_resolved", vehicleId: car.spec.id, dtc });
+    if (dtc === "C0750") car.tyreKpa = TYRE_KPA;
+    if (dtc === "B0001" && car.crash) {
+      const { crash } = car;
+      car.crash = null;
+      this.reopen(crash);
+      if (!car.parkRequested) car.gear = "D";
+    }
+    // These faults are why the car stopped, so it drives again once the last of them is gone.
+    const stoppedIt = dtc === "B0001" || LIMP_DTCS.includes(dtc);
+    if (stoppedIt && !car.crash && !this.isLimping(car) && !car.flashing) this.release(car);
   }
 
   private refuseFlash(car: Car, reason: string) {
@@ -905,9 +1384,14 @@ export class SimulationEngine {
     this.updateAlerts();
     this.updateCorridors();
     this.updateTunnelScenario();
+    this.updateCrashes();
+    this.updateRoadHazardScenario();
     this.updateRollout();
     this.sampleWave();
   }
+
+  private isLimping = (car: Car) => car.dtcs.some((d) => LIMP_DTCS.includes(d));
+  private laneOf = (car: Car) => laneKey(car.path.steps[car.step]!);
 
   private edgeOf(car: Car): RoadEdge {
     return this.network.edges[car.path.steps[car.step]!.edge]!;
@@ -927,7 +1411,7 @@ export class SimulationEngine {
   private indexLanes() {
     const lanes = new Map<string, Car[]>();
     for (const car of this.cars) {
-      if (car.pulledOver) continue;
+      if (car.pulledOver || car.crash?.passable) continue;
       const { edge, dir } = car.path.steps[car.step]!;
       const key = `${edge}:${dir}`;
       const lane = lanes.get(key);
@@ -959,21 +1443,29 @@ export class SimulationEngine {
     const nodeId = current.dir === 1 ? edge.b : edge.a;
     const heading = pointOnEdge(edge, edge.length, current.dir).heading;
     const recent = new Set(car.path.steps.slice(Math.max(0, after - 4), after).map((x) => x.edge));
-    const options = this.network.nodes[nodeId]!.edges.filter((id) => {
+    const open = this.network.nodes[nodeId]!.edges.filter((id) => {
       const next = this.network.edges[id]!;
       return (
         id !== edge.id &&
         (car.path.allowTunnel || !next.tunnel) &&
         (!next.oneway || next.a === nodeId)
       );
-    }).map((id) => {
+    });
+    const clear = open.filter((id) => {
+      const dir = this.network.edges[id]!.a === nodeId ? 1 : -1;
+      return !this.closed.has(laneKey({ edge: id, dir }));
+    });
+    // Turning around beats joining the queue behind an accident, except on a one-way road.
+    const options = (clear.length > 0 || !edge.oneway ? clear : open).map((id) => {
       const next = this.network.edges[id]!;
       const dir: 1 | -1 = next.a === nodeId ? 1 : -1;
       const turn = Math.abs(angleDiff(pointOnEdge(next, 0, dir).heading, heading));
       const importance = next.class === "arterial" ? 1.6 : next.class === "primary" ? 1.3 : 1;
       // Circling a small one-way loop would end with a convoy blocked by its own last car.
       const again = recent.has(id) ? 0.01 : 1;
-      return { step: { edge: id, dir }, weight: importance * Math.exp(-turn * 0.9) * again };
+      // A car looking for a place to stop gets off the flyover first.
+      const shun = car.parkRequested && (next.bridge || next.tunnel) ? 0.01 : 1;
+      return { step: { edge: id, dir }, weight: importance * Math.exp(-turn * 0.9) * again * shun };
     });
     // With nowhere else to go, turn around.
     let chosen: PathStep = { edge: edge.id, dir: current.dir === 1 ? -1 : 1 };
@@ -988,9 +1480,14 @@ export class SimulationEngine {
   }
 
   private plan(car: Car, lanes: Map<string, Car[]>) {
+    const stoppingFor = car.signalNode;
     car.signalNode = null;
     if (car.pulledOver) {
       car.accel = 0;
+      return;
+    }
+    if (car.crash) {
+      car.accel = car.speed > 0 ? -CRASH_MPS2 : 0;
       return;
     }
     const step = car.path.steps[car.step]!;
@@ -1034,9 +1531,15 @@ export class SimulationEngine {
     }
     if (this.timeS < car.cautionUntil) target = Math.min(target, 6);
 
+    /** A speed to ease down to, where the limits above have to be met in time. */
+    let advised = this.isLimping(car) ? LIMP_KPH / 3.6 : Infinity;
+    for (const { crash, x, y } of this.cars)
+      if (crash?.passable && crash.phase !== "cleared" && Math.hypot(x - car.x, y - car.y) < 60)
+        advised = Math.min(advised, 5);
+
     const hazard = this.hazardAhead(car);
     if (hazard) {
-      target = Math.min(target, edge.limitMps * 0.6);
+      advised = Math.min(advised, edge.limitMps * 0.6);
       if (car.hazardSeen !== hazard.id) {
         car.hazardSeen = hazard.id;
         if (car.spec.id === this.watched && hazard.reportedBy !== car.spec.id)
@@ -1046,22 +1549,35 @@ export class SimulationEngine {
 
     let accel = idm(car.speed, target, gap, leadSpeed);
     // Zone limits slow the car gently; following distance and signals still brake harder if needed.
-    if (car.speedAssist && car.zoneLimitMps !== null && car.zoneLimitMps < target)
-      accel = Math.min(accel, Math.max(-2.5, idm(car.speed, car.zoneLimitMps, Infinity, 0)));
+    if (car.speedAssist && car.zoneLimitMps !== null) advised = Math.min(advised, car.zoneLimitMps);
+    if (advised < target)
+      accel = Math.min(accel, Math.max(-2.5, idm(car.speed, advised, Infinity, 0)));
 
-    if (light) {
+    // Close enough for the car to end up in the middle of the junction.
+    if (
+      light &&
+      car.script === "crash" &&
+      car.speed > CRASH_MIN_MPS &&
+      light.distance < 5 + car.speed * STEP_S
+    ) {
+      this.collide(car);
+      car.accel = -CRASH_MPS2;
+      return;
+    }
+    if (light && car.script !== "run_red") {
       const { nodeId, heading } = light;
       const distance = light.distance - stopLineM(this.network.nodes[nodeId]!);
       const signal = signalFor(this.network, nodeId, heading, this.timeS, this.priority);
-      const canStop = distance > car.speed ** 2 / (2 * 4.5);
+      // Once it has started to stop it sees that through, even if braking was a little late.
+      const canStop = stoppingFor === nodeId || distance > car.speed ** 2 / (2 * 4.5);
       if (!signal.green && canStop) {
         car.signalNode = nodeId;
         // Green-light speed advice: arrive as it changes rather than stopping.
-        const advised = distance / Math.max(0.5, signal.secondsToChange);
+        const glide = distance / (signal.secondsToChange + 1.5);
         accel = Math.min(
           accel,
-          advised > 4.5 && advised < target
-            ? idm(car.speed, advised, Infinity, 0)
+          glide > 4.5 && glide < target
+            ? idm(car.speed, glide, Infinity, 0)
             : idm(car.speed, target, distance + 2, 0),
         );
       }
@@ -1094,6 +1610,11 @@ export class SimulationEngine {
     car.s += distance;
     car.odometerKm += distance / 1000;
     let edge = this.edgeOf(car);
+    const dir = this.dirOf(car);
+    if (facesSignal(this.network, edge, dir)) {
+      const line = edge.length - stopLineM(this.network.nodes[dir === 1 ? edge.b : edge.a]!);
+      if (car.s >= line && car.s - distance < line) this.checkRedLight(car, edge, dir);
+    }
     while (car.s >= edge.length) {
       car.s -= edge.length;
       this.nextStep(car);
@@ -1102,6 +1623,9 @@ export class SimulationEngine {
     }
     const previousHeading = car.heading;
     this.place(car);
+    const { script } = car;
+    if (typeof script === "object" && script?.edge === edge.id && car.s >= script.strikeAt)
+      this.strike(car);
     if (car.speed > 1) {
       const yawRate = angleDiff(car.heading, previousHeading) / STEP_S;
       const steer = Math.atan((WHEELBASE_M * yawRate) / car.speed) * STEERING_RATIO * (180 / Math.PI);
@@ -1114,7 +1638,10 @@ export class SimulationEngine {
       if (car.stoppedFor >= 0.8) {
         car.gear = "P";
         this.event("info", car, "Vehicle is in Park (P). Safe state confirmed.");
-        if (this.scenario?.vehicleId === car.spec.id) this.completeStep("can_spoof", "parked");
+        if (this.scenario?.vehicleId === car.spec.id) {
+          this.completeStep("can_spoof", "parked");
+          if (this.isLimping(car)) this.completeStep("breakdown", "parked");
+        }
       }
     }
   }
@@ -1146,6 +1673,15 @@ export class SimulationEngine {
       car.batteryTempC += (target - car.batteryTempC) * (STEP_S / 8);
       car.socPct = Math.max(12, car.socPct - car.speed * STEP_S * 2.4e-4);
     }
+    if (ev) {
+      // Cutting power lets a failing inverter cool a little; parking cools it fully.
+      const hot = car.failing === "P0A7C" ? 190 : car.dtcs.includes("P0A7C") && kph > 0 ? 112 : 0;
+      const target = Math.max(hot, 50 + kph * 0.12 + Math.abs(car.accel) * 3);
+      car.motorTempC += (target - car.motorTempC) * (STEP_S / (hot > 0 ? 6 : 20));
+    }
+    if (car.failing === "C0750") car.tyreKpa -= 20 * STEP_S;
+    else if (car.dtcs.includes("C0750"))
+      car.tyreKpa += (FLAT_TYRE_KPA - car.tyreKpa) * (STEP_S / 6);
     this.updateDrive(car);
   }
 
@@ -1174,7 +1710,8 @@ export class SimulationEngine {
         car.gear === "D" && accel > -0.3 && (kph > 0 || accel > 0)
           ? clamp(5 + kph * 0.13 + accel * 17, 0, 100)
           : 0,
-      brakeBar: Math.max(0, -accel) * BAR_PER_MPS2,
+      // An impact stops the car, not its brakes.
+      brakeBar: Math.min(MAX_BRAKE_BAR, Math.max(0, -accel) * BAR_PER_MPS2),
       steeringDeg: car.steeringDeg,
       longitudinalG: accel / GRAVITY,
       lateralG: clamp((car.speed ** 2 * Math.tan(roadWheel)) / WHEELBASE_M / GRAVITY, -0.8, 0.8),
@@ -1216,7 +1753,36 @@ export class SimulationEngine {
     return withTexture(smooth, car.trace.at(agoS), car.spec.powertrain === "EV");
   }
 
+  /** The suspension settling after a wheel hits something. Zero the rest of the time. */
+  private verticalG(car: Car, agoS = 0) {
+    const t = this.timeS - agoS - car.joltS;
+    return t < 0 || t > JOLT_S ? 0 : JOLT_G * Math.exp(-t * 3) * Math.cos(t * Math.PI * 6);
+  }
+
+  /** How much faster than the road the front-left wheel turns while it slips. */
+  private slip(car: Car, agoS = 0) {
+    const t = this.timeS - agoS - car.joltS;
+    return t < 0 || t > JOLT_S ? 1 : 1 + 0.35 * Math.sin((t / JOLT_S) * Math.PI);
+  }
+
+  private updateFailing(car: Car) {
+    const dtc = car.failing;
+    if (!dtc) return;
+    if (dtc === "C0750" ? car.tyreKpa > LOW_TYRE_KPA : car.motorTempC < HOT_MOTOR_C) return;
+    car.failing = null;
+    this.storeFault(car, dtc);
+    this.event("info", car, `Limp mode: held to ${LIMP_KPH} km/h until it can stop safely`);
+    if (!car.live) {
+      car.parkRequested = true;
+      // Forgets the way it had planned, so it can take the next road off.
+      car.path = { ...car.path, steps: car.path.steps.slice(0, car.step + 1) };
+    }
+    if (this.scenario?.vehicleId === car.spec.id) this.completeStep("breakdown", "limp");
+    this.emit({ type: "service_ticket", vehicleId: car.spec.id, dtc });
+  }
+
   private updateFaults(car: Car) {
+    this.updateFailing(car);
     if (car.driftFrom !== null) {
       const progress = Math.min(1, (this.timeS - car.driftFrom) / 8);
       car.wear.coolingValve = Math.max(
@@ -1399,6 +1965,8 @@ export class SimulationEngine {
         samples: [...car.history],
       },
     });
+    if (this.scenario?.vehicleId === car.spec.id && this.scenario.done.includes("crossed"))
+      this.completeStep("red_light", "recorded");
     car.capture = null;
   }
 
@@ -1644,6 +2212,7 @@ export class SimulationEngine {
     car.dtcs.length > 0 ||
     car.driftFrom !== null ||
     car.attackFor !== null ||
+    car.failing !== null ||
     car.live !== null ||
     car.spec.id === this.watched;
 
@@ -1687,6 +2256,38 @@ export class SimulationEngine {
     return links;
   }
 
+  /** Accidents and breakdowns that others have to get around. */
+  private roadIncidents(): RoadIncident[] {
+    return this.cars.flatMap((car): RoadIncident[] => {
+      const crashed = car.crash !== null && car.crash.phase !== "cleared";
+      if (!crashed && !(this.isLimping(car) && car.gear === "P")) return [];
+      const [lat, lng] = toLatLng(car);
+      return [
+        {
+          id: `${crashed ? "crash" : "stranded"}-${car.spec.id}`,
+          kind: crashed ? "accident" : "breakdown",
+          description: crashed
+            ? `${car.spec.id} has crashed, lane closed`
+            : `${car.spec.id} is waiting for roadside help`,
+          road: this.edgeOf(car).name ?? null,
+          delayMin: null,
+          source: "simulated",
+          lat,
+          lng,
+        },
+      ];
+    });
+  }
+
+  private ecalls(): EcallState[] {
+    return this.cars.flatMap((car) => {
+      if (!car.crash) return [];
+      const { phase, timeS, speedKph } = car.crash;
+      const [lat, lng] = toLatLng(car);
+      return [{ vehicleId: car.spec.id, phase, timeS, speedKph, peakG: CRASH_G, lat, lng }];
+    });
+  }
+
   private signals(car: Car): BusSignals {
     const drive = this.sensors(car);
     const kph = drive.speedKph;
@@ -1697,7 +2298,7 @@ export class SimulationEngine {
       loadPct: clamp(14 + Math.max(0, car.accel) * 26 + kph * 0.2, 0, 100),
       torqueNm: car.accel * 130 + kph * 0.6,
       steeringDeg: drive.steeringDeg,
-      wheelKph: [absEnabled ? kph * 0.998 : null, kph * 1.002, kph, kph],
+      wheelKph: [absEnabled ? kph * 0.998 * this.slip(car) : null, kph * 1.002, kph, kph],
       gear: car.gear,
       ratio: car.ratio,
       brakePct: pedalTravel(drive.brakeBar),
@@ -1731,7 +2332,10 @@ export class SimulationEngine {
         steeringDeg: drive.steeringDeg,
         longitudinalG: drive.longitudinalG,
         lateralG: drive.lateralG,
-        wheelFl: car.dtcs.includes("C0035") ? null : drive.speedKph,
+        verticalG: this.verticalG(car, STEP_S * (1 - k)),
+        wheelFl: car.dtcs.includes("C0035")
+          ? null
+          : drive.speedKph * this.slip(car, STEP_S * (1 - k)),
         busLoadPct: Math.max(0, loadPct + (this.random() - 0.5) * 2.4),
       });
     }
@@ -1767,6 +2371,11 @@ export class SimulationEngine {
     const vss: VssSignals = {
       ...normalizeToVss(decoded, car.spec.powertrain),
       "Vehicle.Chassis.Brake.PadWear": car.wear.brakePads * 100,
+      "Vehicle.Chassis.Axle.Row1.Wheel.Left.Tire.Pressure": car.tyreKpa,
+      "Vehicle.Acceleration.Vertical": this.verticalG(car) * GRAVITY,
+      ...(car.spec.powertrain === "EV" && {
+        "Vehicle.Powertrain.ElectricMotor.Temperature": car.motorTempC,
+      }),
     };
     if (car.uds.length > 40) car.uds.splice(0, car.uds.length - 40);
 
@@ -1818,6 +2427,7 @@ export class SimulationEngine {
         live: car.live !== null,
         bufferedRecords: car.buffer.records,
         parkRequested: car.parkRequested,
+        crashed: car.crash !== null,
         charging:
           car.role === "charger"
             ? { kw: car.chargeKw, limitKw: thermalChargeLimitKw(car.batteryTempC) }
@@ -1836,6 +2446,9 @@ export class SimulationEngine {
       vehicles,
       links: this.links(),
       hazards: [...this.hazards],
+      roadIncidents: this.roadIncidents(),
+      ecalls: this.ecalls(),
+      redLights: [...this.redLights],
       detail: this.detail(),
       scenario: this.scenario ? { ...this.scenario, done: [...this.scenario.done] } : null,
       rollout: r

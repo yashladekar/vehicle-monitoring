@@ -68,6 +68,15 @@ const STRIPS: Strip[] = [
     digits: 2,
   },
   {
+    key: "vertical",
+    title: "Suspension shock",
+    id: "wheel sensor",
+    unit: "g",
+    read: (s) => s.verticalG,
+    range: [-0.5, 0.5],
+    digits: 2,
+  },
+  {
     key: "steering",
     title: "Steering angle",
     id: "0x0D0",

@@ -20,6 +20,8 @@ export const PART_LABELS: Record<TwinPart, string> = {
   hv_battery: "High-voltage battery",
   cooling_valve: "Cooling valve",
   esc_brakes: "ESC and brakes",
+  front_left_tyre: "Front left tyre",
+  airbag_module: "Airbag module",
   front_radar: "Front radar",
 };
 

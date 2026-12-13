@@ -9,6 +9,7 @@ import {
   checkFlashPreconditions,
   districtFleet,
   DRIVER_VEHICLE_ID,
+  DTC_CATALOG,
   type DtcCode,
   dtcCodeSchema,
   evaluateCanary,
@@ -261,6 +262,57 @@ export function VocProvider({ place, children }: { place: Place | null; children
       }
     };
 
+    const bookService = async (input: {
+      vehicleId: string;
+      dtc: DtcCode;
+      garageId: string;
+      slot: string;
+    }) => {
+      const incident = simulation.openIncident(input.vehicleId, input.dtc);
+      if (incident) await pendingReports.get(incident.id);
+      const order = await save(
+        client.service.bookOrder.mutate({ demoSessionId, incidentId: incident?.id, ...input }),
+      );
+      setBookings((list) => [
+        ...list,
+        {
+          id: order.id,
+          vehicleId: order.vehicleId,
+          dtc: input.dtc,
+          garageName: order.garageName,
+          partName: order.partName,
+          sku: order.sku,
+          slot: new Date(order.slot),
+          quoteUsd: order.quoteUsd,
+        },
+      ]);
+      if (incident) simulation.updateIncident(incident.id, "scheduled");
+      simulation.send({ type: "service_booked", vehicleId: input.vehicleId, dtc: input.dtc });
+      refresh();
+    };
+
+    /** Books the closest garage that has the part, without waiting for anyone to ask. */
+    const openTicket = async ({ vehicleId, dtc }: { vehicleId: string; dtc: DtcCode }) => {
+      const car = simulation.getState().snapshot?.vehicles.find((v) => v.id === vehicleId);
+      const position = { x: Math.round(car?.x ?? 0), y: Math.round(car?.y ?? 0) };
+      try {
+        const { garages } = await save(
+          client.service.findGarages.query({ demoSessionId, vehicleId, dtc, position }),
+        );
+        const garage = garages.find((g) => g.stock > 0 && g.slots.length > 0);
+        if (!garage) throw new Error("No garage has the part");
+        await bookService({ vehicleId, dtc, garageId: garage.id, slot: garage.slots[0]! });
+        toast.info(`Service ticket opened for ${vehicleId}`, {
+          description: `${garage.name}, ${DTC_CATALOG[dtc].title.toLowerCase()}.`,
+        });
+      } catch (error) {
+        console.warn("The service ticket was not opened", error);
+        toast.warning(`${vehicleId} needs a garage`, {
+          description: "The visit could not be booked automatically. Book it from the vehicle.",
+        });
+      }
+    };
+
     const onMessage = (message: SimMessage) => {
       switch (message.type) {
         case "snapshot":
@@ -301,6 +353,9 @@ export function VocProvider({ place, children }: { place: Place | null; children
           void saveQuietly(
             client.fleet.reportHazard.mutate({ demoSessionId, hazard: message.hazard }),
           );
+          break;
+        case "service_ticket":
+          void openTicket(message);
           break;
         case "canary_reported":
           void finishCanary(message);
@@ -478,34 +533,7 @@ export function VocProvider({ place, children }: { place: Place | null; children
         }
       },
 
-      bookService: async (input: {
-        vehicleId: string;
-        dtc: DtcCode;
-        garageId: string;
-        slot: string;
-      }) => {
-        const incident = simulation.openIncident(input.vehicleId, input.dtc);
-        if (incident) await pendingReports.get(incident.id);
-        const order = await save(
-          client.service.bookOrder.mutate({ demoSessionId, incidentId: incident?.id, ...input }),
-        );
-        setBookings((list) => [
-          ...list,
-          {
-            id: order.id,
-            vehicleId: order.vehicleId,
-            dtc: input.dtc,
-            garageName: order.garageName,
-            partName: order.partName,
-            sku: order.sku,
-            slot: new Date(order.slot),
-            quoteUsd: order.quoteUsd,
-          },
-        ]);
-        if (incident) simulation.updateIncident(incident.id, "scheduled");
-        simulation.send({ type: "service_booked", vehicleId: input.vehicleId, dtc: input.dtc });
-        refresh();
-      },
+      bookService,
 
       completeService: async (booking: Booking) => {
         try {

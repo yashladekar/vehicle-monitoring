@@ -5,6 +5,7 @@ export * from "./geo";
 export * from "./geofence";
 export * from "./health";
 export * from "./ids";
+export * from "./incidents";
 export * from "./ingest";
 export * from "./ota";
 export * from "./prognosis";

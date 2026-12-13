@@ -14,22 +14,24 @@ import {
   healthScore,
   monthlyFaultCost,
   OTA_TARGET_VERSION,
+  ROAD_INCIDENT_LABEL,
   V2V_RANGE_M,
   type Wear,
   WEAR_COMPONENTS,
   type WearComponent,
   wearStatus,
 } from "@vehicle-monitoring/voc-core";
-import { Bell, CarFront, FileCheck2, ShieldCheck, TriangleAlert, Wrench } from "lucide-react";
+import { Bell, CarFront, FileCheck2, ShieldCheck, Siren, TriangleAlert, Wrench } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
 
 import { FleetMap } from "@/components/map/fleet-map";
+import { useTraffic } from "@/components/map/use-traffic";
 import { partStatus } from "@/components/twin/parts";
 import { ServiceBooking } from "@/components/voc/service-booking";
 import { useVoc } from "@/components/voc/voc-provider";
 import { formatDistance, formatSlot, formatUsd } from "@/lib/format";
-import type { VehicleDetail, VehicleState } from "@/simulation/protocol";
+import type { EcallState, VehicleDetail, VehicleState } from "@/simulation/protocol";
 import { simulation, useSim, useVehicle } from "@/simulation/store";
 import { useTRPC } from "@/utils/trpc";
 
@@ -77,7 +79,9 @@ function Phone(live: Live) {
   const [tab, setTab] = useState<TabId>("health");
   const update = useOvernightUpdate(live.vehicle);
   const alerts = useRoadAlerts(live.vehicle);
-  const urgent = alerts.find((a) => a.metres < 500);
+  const ecall = useSim((s) => s.snapshot?.ecalls.find((e) => e.vehicleId === DRIVER_VEHICLE_ID));
+  // A stopped car has nothing ahead of it to be warned about.
+  const urgent = live.vehicle.gear === "P" || ecall ? undefined : alerts.find((a) => a.metres < 500);
   const spec = getHeroVehicle(DRIVER_VEHICLE_ID)!;
 
   return (
@@ -86,7 +90,9 @@ function Phone(live: Live) {
         <div>
           <p className="text-xl leading-tight font-semibold">{spec.model}</p>
           <p className="text-sm text-muted-foreground">
-            {live.vehicle.gear === "P"
+            {ecall
+              ? "Stopped after a collision"
+              : live.vehicle.gear === "P"
               ? "Parked"
               : `Driving, ${Math.round(live.vehicle.speedKph)} km/h`}
           </p>
@@ -96,6 +102,7 @@ function Phone(live: Live) {
         </p>
       </header>
 
+      {ecall && <EcallCard ecall={ecall} />}
       {urgent && tab !== "alerts" && (
         <button
           type="button"
@@ -134,6 +141,37 @@ function Phone(live: Live) {
         ))}
       </nav>
     </>
+  );
+}
+
+const ECALL_STEPS: { phase: EcallState["phase"]; label: string }[] = [
+  { phase: "detected", label: "Collision detected, airbags went off" },
+  { phase: "sent", label: "Your position and car details were sent" },
+  { phase: "answered", label: "The emergency centre is on the line" },
+  { phase: "dispatched", label: "An ambulance and recovery truck are coming" },
+  { phase: "cleared", label: "Your car is off the road and safe" },
+];
+
+/** Stays on every tab, because nothing else in the app matters as much after a collision. */
+function EcallCard({ ecall }: { ecall: EcallState }) {
+  const reached = ECALL_STEPS.findIndex((s) => s.phase === ecall.phase);
+  return (
+    <section
+      role="alert"
+      className="mx-4 mb-3 rounded-2xl bg-[#ffd9da] px-4 py-3 text-sm text-[#4a0d10]"
+    >
+      <h2 className="flex items-center gap-2 text-base font-semibold">
+        <Siren aria-hidden className="size-5 shrink-0" />
+        {reached < 3 ? "Calling for help" : reached === 3 ? "Help is on the way" : "You have been recovered"}
+      </h2>
+      <p className="mt-1">{ECALL_STEPS[reached]!.label}.</p>
+      <div className="mt-2 flex gap-1" aria-hidden>
+        {ECALL_STEPS.map((s, i) => (
+          <span key={s.phase} className={cn("h-1 flex-1 rounded-full", i <= reached ? "bg-[#b3261e]" : "bg-[#b3261e]/25")} />
+        ))}
+      </div>
+      <p className="mt-2 text-xs opacity-80">Simulation only. No emergency service is contacted.</p>
+    </section>
   );
 }
 
@@ -329,6 +367,8 @@ type RoadAlert = { id: string; title: string; metres: number; source: string };
 function useRoadAlerts(vehicle: VehicleState): RoadAlert[] {
   const hazards = useSim((s) => s.snapshot?.hazards);
   const vehicles = useSim((s) => s.snapshot?.vehicles);
+  const accidents = useSim((s) => s.snapshot?.roadIncidents);
+  const traffic = useTraffic();
   const distance = (p: { x: number; y: number }) => Math.hypot(p.x - vehicle.x, p.y - vehicle.y);
   const road = (hazards ?? []).map((h) => ({
     id: h.id,
@@ -344,7 +384,27 @@ function useRoadAlerts(vehicle: VehicleState): RoadAlert[] {
       metres: distance(v),
       source: "Your car is ignoring its messages",
     }));
-  return [...untrusted, ...road].sort((a, b) => a.metres - b.metres);
+  const incidents = [
+    ...(accidents ?? [])
+      .filter((i) => !i.id.endsWith(vehicle.id))
+      .map((i) => ({ ...i, source: "Reported by the car itself" })),
+    ...traffic.incidents.map((i) => ({
+      ...i,
+      source: [
+        i.description,
+        i.delayMin && `${i.delayMin} min delay`,
+        i.source === "tomtom" ? "TomTom" : "simulated report",
+      ]
+        .filter(Boolean)
+        .join(", "),
+    })),
+  ].map((i) => ({
+    id: i.id,
+    title: ROAD_INCIDENT_LABEL[i.kind],
+    metres: distance(fromLatLng(i.lat, i.lng)),
+    source: i.source,
+  }));
+  return [...untrusted, ...road, ...incidents].sort((a, b) => a.metres - b.metres);
 }
 
 function AlertsTab({ alerts }: { alerts: RoadAlert[] }) {
@@ -352,7 +412,7 @@ function AlertsTab({ alerts }: { alerts: RoadAlert[] }) {
     <section>
       <h2 className="px-1 text-lg font-semibold">Road alerts</h2>
       <p className="px-1 text-sm text-muted-foreground">
-        Shared by other cars, directly or through cloud hazard memory.
+        Shared by other cars, directly or through the cloud, and from traffic reports.
       </p>
       <ul className="mt-3 space-y-2">
         {alerts.length === 0 && (

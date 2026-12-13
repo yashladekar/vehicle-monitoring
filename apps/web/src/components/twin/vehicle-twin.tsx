@@ -26,6 +26,9 @@ const GATEWAY: [number, number, number] = [0.72, 0.74, -0.22];
 const VALVE: [number, number, number] = [1.84, 0.55, -0.34];
 const BRAKE_UNIT: [number, number, number] = [1.6, 0.6, 0.48];
 const RADAR: [number, number, number] = [2.2, 0.47, 0];
+const AIRBAG: [number, number, number] = [0.34, 0.5, 0];
+/** The car faces +x with +y up, so its left side is at negative z. */
+const LEFT_TYRE: [number, number, number] = [1.42, 0.34, -0.82];
 const ecmPosition = (p: Powertrain): [number, number, number] =>
   p === "EV" ? [1.4, 0.5, 0.06] : [1.2, 0.78, 0.34];
 
@@ -37,6 +40,8 @@ const labelPosition = (part: TwinPart, powertrain: Powertrain) => {
     hv_battery: [0, 0.3, 0],
     cooling_valve: VALVE,
     esc_brakes: BRAKE_UNIT,
+    front_left_tyre: [LEFT_TYRE[0], 0.66, LEFT_TYRE[2]],
+    airbag_module: AIRBAG,
     front_radar: RADAR,
   }[part] as [number, number, number];
   return new Vector3(x, y + 0.22, z);
@@ -271,6 +276,20 @@ function Car({
             <PartMaterial />
           </mesh>
         ))}
+      </Part>
+
+      <Part {...part("airbag_module")}>
+        <mesh position={AIRBAG}>
+          <boxGeometry args={[0.2, 0.07, 0.16]} />
+          <PartMaterial />
+        </mesh>
+      </Part>
+
+      <Part {...part("front_left_tyre")}>
+        <mesh position={LEFT_TYRE}>
+          <torusGeometry args={[0.335, 0.022, 10, 48]} />
+          <PartMaterial />
+        </mesh>
       </Part>
 
       <Part {...part("front_radar")}>

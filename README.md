@@ -14,6 +14,17 @@ Fleet Command also has:
 - **Releases**: two different people must sign a release before it can be deployed. The record can be exported.
 - **Terminal and Black box** (in the vehicle inspector): send UDS requests to the gateway, and replay the 30 seconds before and 10 seconds after a fault, intrusion or emergency stop.
 
+## Your own streets
+
+The app asks for your location and then runs the fleet on the real roads around you, with 3D buildings and bridges and a live "You" marker. The 3D button switches to a flat map. If you refuse, or there are too few roads nearby, it stays in the synthetic demo city.
+
+- Your exact position stays in the browser. The road query uses a point rounded to about 1 km, sent to a public [Overpass](https://overpass-api.de) server. Map tiles come from [OpenFreeMap](https://openfreemap.org), which sees which area you look at. Neither needs a key.
+- Overpass is free and can be slow, so the first visit to an area can take up to a minute. The browser then keeps its roads for 14 days.
+- Each area keeps its own saved history.
+- Cars slow for bends, stop at lights that go green, yellow, red, and climb ramps onto flyovers. Deck heights are estimated from the OpenStreetMap `layer` tag, at 6.5 m per level.
+- Where OpenStreetMap has fewer than eight mapped traffic lights, the busiest junctions get one too. The dead zone scenario marks a stretch of real road as having no coverage; that gap is simulated.
+- Location needs HTTPS or localhost.
+
 ## Vehicle SOC
 
 `apps/soc` is a separate app for the security team. It shows the alerts from every open copy of the vehicle app and can act on the cars.
@@ -45,6 +56,7 @@ Resetting the demo does not erase SOC history.
 | --- | --- |
 | `packages/voc-core` | Shared domain rules: CAN frames, VSS paths, DTC catalog, UDS server and flash interlock, intrusion rules, geofences, wear forecasts, H3 fleet, V2X, OTA sign-off and service logic |
 | `apps/web/src/workers/simulation.worker.ts` | Runs the simulation in the browser; the engine is in `apps/web/src/simulation` |
+| `apps/web/src/simulation/{place,osm-network}.ts` | Follows the user's location and turns OpenStreetMap roads into a network the cars can drive on |
 | `apps/web/src/components/{map,twin,voc,driver}` | H3 map, 3D X-ray twin, Fleet Command and Driver Companion |
 | `apps/soc` | The SOC app, served under `/soc` |
 | `packages/api/src/routers` | tRPC `fleet`, `vehicle`, `ota`, `geofence`, `service`, `security` and `soc` procedures |
@@ -58,7 +70,7 @@ Resetting the demo does not erase SOC history.
 - Black box recordings live in the browser's memory and are lost on reload. Security alerts are too in the vehicle app, but the SOC keeps its own copy.
 - Anyone who can open the vehicle app can send alerts to the SOC, up to 200 per demo session.
 - Release sign-off is modelled on UNECE R156 and is not a compliance tool. Approver names are typed in and not verified.
-- The fleet, street network, garages, prices and savings are simulated. 72 cars run full physics; the other 2.4 million are statistical.
+- The fleet, traffic, demo city, garages, prices and savings are simulated. 72 cars run full physics; the other 2.4 million are statistical.
 
 ## Stack
 

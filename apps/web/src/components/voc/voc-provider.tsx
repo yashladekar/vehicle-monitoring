@@ -15,6 +15,7 @@ import {
   type Geofence,
   getHeroVehicle,
   H3_RES,
+  homeDistrict,
   missingApprovals,
   OTA_TARGET_VERSION,
   pointToCell,
@@ -22,7 +23,7 @@ import {
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
-import type { ScenarioId, SimMessage } from "@/simulation/protocol";
+import type { Place, ScenarioId, SimMessage } from "@/simulation/protocol";
 import { simulation } from "@/simulation/store";
 import { useTRPC, useTRPCClient } from "@/utils/trpc";
 
@@ -89,12 +90,14 @@ export function useVoc() {
 
 const SESSION_KEY = "voc-demo-session";
 
-function loadDemoSession() {
+/** Each place keeps its own history, so faults saved in one city never appear in another. */
+function loadDemoSession(place: Place | null) {
+  const key = place ? `${SESSION_KEY}:${place.id}` : SESSION_KEY;
   try {
-    const stored = localStorage.getItem(SESSION_KEY);
+    const stored = localStorage.getItem(key);
     if (stored) return stored;
     const id = crypto.randomUUID();
-    localStorage.setItem(SESSION_KEY, id);
+    localStorage.setItem(key, id);
     return id;
   } catch {
     // Storage can be blocked; the demo then simply forgets its history on reload.
@@ -109,11 +112,11 @@ const isRejection = (error: unknown): error is TRPCClientError<never> =>
   (error.data as unknown as { httpStatus: number }).httpStatus < 500;
 
 /** Rendered only in the browser, because it owns the worker and the stored demo session. */
-export function VocProvider({ children }: { children: React.ReactNode }) {
+export function VocProvider({ place, children }: { place: Place | null; children: React.ReactNode }) {
   const trpc = useTRPC();
   const client = useTRPCClient();
   const queryClient = useQueryClient();
-  const [demoSessionId] = useState(loadDemoSession);
+  const [demoSessionId] = useState(() => loadDemoSession(place));
   const [persona, setPersonaState] = useState<Persona>("fleet");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [api, setApi] = useState<ApiStatus>("connecting");
@@ -422,6 +425,7 @@ export function VocProvider({ children }: { children: React.ReactNode }) {
               demoSessionId,
               vehicleId,
               district,
+              home: homeDistrict(),
               motion,
               socPct: vehicle.socPct,
               incidentId: incident?.id,
@@ -530,7 +534,7 @@ export function VocProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const unsubscribe = simulation.onMessage(actions.onMessage);
-    const stop = simulation.start();
+    const stop = simulation.start(place);
     let cancelled = false;
     void (async () => {
       for (let attempt = 1; attempt <= 3 && !cancelled; attempt++) {
@@ -547,7 +551,7 @@ export function VocProvider({ children }: { children: React.ReactNode }) {
       unsubscribe();
       stop();
     };
-  }, [actions]);
+  }, [actions, place]);
 
   return (
     <VocContext.Provider

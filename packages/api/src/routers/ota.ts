@@ -88,6 +88,8 @@ export const otaRouter = router({
     .input(
       z.object({
         district: districtCellSchema,
+        /** District the fleet gathers around. Omitted for the demo city. */
+        home: districtCellSchema.optional(),
         incidentId: z.uuid().optional(),
         motion: vehicleMotionSchema,
         socPct: z.number().min(0).max(100),
@@ -95,7 +97,7 @@ export const otaRouter = router({
     )
     .mutation(async ({ ctx, input }) => {
       const vehicle = await requireVehicle(ctx.db, input.vehicleId);
-      const zoneFleet = districtFleet(input.district);
+      const zoneFleet = districtFleet(input.district, input.home);
       if (zoneFleet === 0)
         throw new TRPCError({ code: "BAD_REQUEST", message: "No fleet in that district" });
 

@@ -7,8 +7,9 @@ import {
 import { describe, expect, it } from "vitest";
 
 import { SimulationEngine, STEP_S } from "./engine";
-import { getNetwork } from "./network";
+import { bendsOf, getNetwork, pointOnEdge, type RoadEdge } from "./network";
 import type { SimMessage } from "./protocol";
+import { signalFor } from "./signals";
 
 function setup() {
   const messages: SimMessage[] = [];
@@ -77,6 +78,66 @@ describe("background traffic", () => {
     const charging = engine.snapshot().vehicles.filter((v) => v.charging && v.charging.kw > 0);
     expect(charging.length).toBeGreaterThan(0);
     expect(charging.some((v) => v.charging!.limitKw < 150)).toBe(true);
+  });
+});
+
+describe("traffic lights", () => {
+  it("shows yellow between green and red, and never two greens at once", () => {
+    const net = getNetwork();
+    const { id } = net.nodes.find((n) => n.signal)!;
+    const colors: string[] = [];
+    for (let t = 0; t < 88; t += 0.5) {
+      const along = signalFor(net, id, 0, t);
+      const across = signalFor(net, id, Math.PI / 2, t);
+      // The cross street stays red until yellow has cleared.
+      if (along.color !== "red") expect(across.color).toBe("red");
+      if (colors.at(-1) !== along.color) colors.push(along.color);
+    }
+    expect(colors.join(" ")).toContain("green yellow red green");
+  });
+
+  it("stops a car before a red signal and lets it go on green", () => {
+    const { engine, run, vehicle } = setup();
+    const net = getNetwork();
+    const held = () =>
+      engine.snapshot().links.find((l) => l.kind === "v2i" && vehicle(l.toId!).speedKph < 0.5);
+    expect(run(120, () => held() !== undefined)).toBe(true);
+    const link = held()!;
+    const node = net.nodes[Number(link.fromId.replace("signal-", ""))]!;
+    const car = vehicle(link.toId!);
+    const ahead = (v: { x: number; y: number }) =>
+      (node.x - v.x) * Math.cos(car.heading) + (node.y - v.y) * Math.sin(car.heading);
+    expect(ahead(car)).toBeGreaterThan(0);
+
+    const light = () => signalFor(net, node.id, car.heading, engine.snapshot().timeS);
+    expect(light().color).not.toBe("green");
+    expect(run(60, () => light().green || ahead(vehicle(car.id)) <= 0)).toBe(true);
+    // Still behind the line when the light changed, then away.
+    expect(ahead(vehicle(car.id))).toBeGreaterThan(0);
+    expect(run(30, () => ahead(vehicle(car.id)) < -5)).toBe(true);
+  });
+});
+
+describe("bends", () => {
+  it("asks for less speed the tighter a road turns", () => {
+    const road = (degrees: number): RoadEdge => {
+      const a = (degrees * Math.PI) / 180;
+      const points = [
+        { x: 0, y: 0 },
+        { x: 100, y: 0 },
+        { x: 100 + 100 * Math.cos(a), y: 100 * Math.sin(a) },
+      ];
+      return {
+        id: 0, a: 0, b: 1, points, cumulative: [0, 100, 200], length: 200,
+        class: "primary", limitMps: 15.5, tunnel: false, bridge: false,
+      };
+    };
+    expect(bendsOf(road(3))).toEqual([]);
+    const [gentle] = bendsOf(road(30));
+    const [sharp] = bendsOf(road(90));
+    expect(gentle!.speed).toBeLessThan(15.5);
+    expect(sharp!.speed).toBeLessThan(gentle!.speed);
+    expect(pointOnEdge(road(90), 150, 1).z).toBe(0);
   });
 });
 

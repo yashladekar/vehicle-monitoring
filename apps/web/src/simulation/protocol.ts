@@ -7,12 +7,15 @@ import type {
   Geofence,
   Hazard,
   IdsFinding,
+  LatLng,
   Severity,
   TelemetryTier,
   UdsMessage,
   VssSignals,
   Wear,
 } from "@vehicle-monitoring/voc-core";
+
+import type { RoadNetwork, RoadPoint } from "./network";
 
 export type ScenarioId = "can_spoof" | "cooling_drift" | "tunnel";
 
@@ -33,7 +36,7 @@ export const SCENARIO_STEPS = {
     { id: "serviced", label: "Valve replaced, score recovers" },
   ],
   tunnel: [
-    { id: "approach", label: "Convoy approaches the river tunnel" },
+    { id: "approach", label: "Convoy approaches the dead zone" },
     { id: "offline", label: "Cloud link lost, logs buffer on board" },
     { id: "brake", label: "Lead car brakes hard for debris" },
     { id: "warned", label: "V2V stops the trailing cars safely" },
@@ -54,6 +57,8 @@ export type VehicleState = {
   id: string;
   x: number;
   y: number;
+  /** Metres above the ground, on flyovers and bridges. */
+  z: number;
   heading: number;
   speedKph: number;
   gear: Gear;
@@ -136,8 +141,8 @@ export type BlackBoxRecording = {
 
 export type V2xLink = {
   kind: "v2v" | "v2v_alert" | "v2v_quarantine" | "v2i";
-  from: { x: number; y: number };
-  to: { x: number; y: number };
+  from: RoadPoint;
+  to: RoadPoint;
   fromId: string;
   toId: string | null;
 };
@@ -224,7 +229,12 @@ export type SimEvent = {
   text: string;
 };
 
+/** A real location the simulation runs on. */
+export type Place = LatLng & { id: string; network: RoadNetwork };
+
 export type SimCommand =
+  /** Always first: decides which roads the engine is built on. Null is the demo city. */
+  | { type: "init"; place: Place | null }
   | { type: "watch"; vehicleId: string | null }
   | { type: "scenario"; scenario: ScenarioId }
   | { type: "inject"; vehicleId: string; dtc: DtcCode }

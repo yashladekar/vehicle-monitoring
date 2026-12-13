@@ -9,6 +9,7 @@ import {
 } from "@vehicle-monitoring/db/schema/voc";
 import {
   childClusters,
+  districtCellSchema,
   DTC_CATALOG,
   dtcCodeSchema,
   H3_RES,
@@ -27,7 +28,12 @@ import { demoProcedure, requireVehicle, vehicleProcedure } from "../demo";
 import { router } from "../index";
 
 const clusterInput = z
-  .object({ resolution: h3ResolutionSchema, parent: h3CellSchema.optional() })
+  .object({
+    resolution: h3ResolutionSchema,
+    parent: h3CellSchema.optional(),
+    /** District the fleet gathers around. Omitted for the demo city. */
+    home: districtCellSchema.optional(),
+  })
   .refine(
     ({ resolution, parent }) =>
       resolution === H3_RES.metro
@@ -41,7 +47,9 @@ const clusterInput = z
 export const fleetRouter = router({
   /** Background fleet per hexagon, joined with this session's open faults and patched zones. */
   getClusters: demoProcedure.input(clusterInput).query(async ({ ctx, input }) => {
-    const base = input.parent ? childClusters(input.parent) : metroClusters();
+    const base = input.parent
+      ? childClusters(input.parent, input.home)
+      : metroClusters(input.home);
     const [openRows, rollouts] = await Promise.all([
       ctx.db
         .select({ cell: incidents.cell, open: count() })

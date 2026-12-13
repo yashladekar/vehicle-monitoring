@@ -123,7 +123,7 @@ export function ZonesPanel({ draft, setDraft }: Props) {
 
 function CorridorRow({ corridor }: { corridor: CorridorState }) {
   const { id, priority, meanKph, baselineKph } = corridor;
-  const name = getNetwork().corridors.find((c) => c.id === id)!.name;
+  const name = getNetwork().corridors.find((c) => c.id === id)?.name ?? id;
   return (
     <div className="text-xs">
       <label className="flex items-center justify-between gap-3">

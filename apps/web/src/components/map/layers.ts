@@ -6,17 +6,25 @@ import {
   type Geofence,
   type GeofenceKind,
   geofenceOutline,
+  H3_RES,
   type H3Cluster,
+  coverageMetros,
   type Hazard,
-  HOME_METRO,
   metroClusters,
   parentCell,
   type Point,
 } from "@vehicle-monitoring/voc-core";
 
-import { getNetwork, pointOnEdge } from "@/simulation/network";
+import {
+  facesSignal,
+  getNetwork,
+  pointOnEdge,
+  type RoadNetwork,
+  type RoadPoint,
+  stopLineM,
+} from "@/simulation/network";
 import type { V2xLink, VehicleState } from "@/simulation/protocol";
-import { signalFor, type SignalPriority } from "@/simulation/signals";
+import { type SignalColor, signalFor, type SignalPriority } from "@/simulation/signals";
 
 export type View = { x: number; y: number; k: number };
 export type ClusterLevel = "metro" | "district" | "street";
@@ -62,16 +70,29 @@ type HexLayer = {
   buckets: { color: string; path: Path2D }[];
   outline: Path2D;
   polygons: Map<string, Path2D>;
+  shapes: Map<string, Point[]>;
+  colors: Map<string, string>;
+  /** Cells of this layer by the district they belong to. Empty at metro level. */
+  districts: Map<string, string[]>;
+};
+export type HexMarks = {
+  alerts: Map<string, "warning" | "critical">;
+  patched: Set<string>;
+  hovered: string | null;
 };
 
-function hexLayer(clusters: H3Cluster[]): HexLayer {
+function hexLayer(level: ClusterLevel, clusters: H3Cluster[]): HexLayer {
   // Square root keeps the long tail of quiet cells distinguishable from each other.
   const max = Math.sqrt(Math.max(1, ...clusters.map((c) => c.vehicles)));
   const buckets = DENSITY_RAMP.map((color) => ({ color, path: new Path2D() }));
   const outline = new Path2D();
   const polygons = new Map<string, Path2D>();
+  const shapes = new Map<string, Point[]>();
+  const colors = new Map<string, string>();
+  const districts = new Map<string, string[]>();
   for (const c of clusters) {
-    const hex = path(cellPolygon(c.cell), true);
+    const shape = cellPolygon(c.cell);
+    const hex = path(shape, true);
     const i = Math.min(
       DENSITY_RAMP.length - 1,
       Math.floor((Math.sqrt(c.vehicles) / max) * DENSITY_RAMP.length),
@@ -79,23 +100,44 @@ function hexLayer(clusters: H3Cluster[]): HexLayer {
     buckets[i]!.path.addPath(hex);
     outline.addPath(hex);
     polygons.set(c.cell, hex);
+    shapes.set(c.cell, shape);
+    colors.set(c.cell, DENSITY_RAMP[i]!);
+    if (level === "metro") continue;
+    const district = level === "street" ? parentCell(c.cell, H3_RES.district) : c.cell;
+    districts.set(district, [...(districts.get(district) ?? []), c.cell]);
   }
-  return { clusters: new Map(clusters.map((c) => [c.cell, c])), buckets, outline, polygons };
+  const byCell = new Map(clusters.map((c) => [c.cell, c]));
+  return { clusters: byCell, buckets, outline, polygons, shapes, colors, districts };
 }
 
 const hexCache = new Map<ClusterLevel, HexLayer>();
+const zoneShapes = new Map<string, { points: Point[]; path: Path2D }>();
+let baseMap: BaseMap | undefined;
+let drawnNetwork: RoadNetwork | undefined;
+/** Everything kept here is in local metres, so it is stale once the simulation moves. */
+function dropStale() {
+  const net = getNetwork();
+  if (drawnNetwork === net) return net;
+  drawnNetwork = net;
+  hexCache.clear();
+  zoneShapes.clear();
+  baseMap = undefined;
+  return net;
+}
+
 export function getHexLayer(level: ClusterLevel): HexLayer {
+  dropStale();
   let layer = hexCache.get(level);
   if (!layer) {
-    if (level === "metro") layer = hexLayer(metroClusters());
-    else if (level === "district") layer = hexLayer(childClusters(HOME_METRO));
+    if (level === "metro") layer = hexLayer(level, metroClusters());
+    else if (level === "district") layer = hexLayer(level, coverageMetros().flatMap((m) => childClusters(m)));
     else {
       // Street cells only for the districts in and around the city.
-      const districts = childClusters(HOME_METRO).filter((d) => {
+      const districts = coverageMetros().flatMap((m) => childClusters(m)).filter((d) => {
         const c = cellCenter(d.cell);
         return Math.hypot(c.x / 1.25, c.y) < 8500;
       });
-      layer = hexLayer(districts.flatMap((d) => childClusters(d.cell)));
+      layer = hexLayer(level, districts.flatMap((d) => childClusters(d.cell)));
     }
     hexCache.set(level, layer);
   }
@@ -107,17 +149,16 @@ type BaseMap = {
   streets: Path2D;
   roads: { color: string; width: number; path: Path2D }[];
   tunnel: Path2D;
-  signals: { x: number; y: number; id: number; heading: number }[];
+  signals: { x: number; y: number; z: number; id: number; heading: number }[];
 };
-let baseMap: BaseMap | undefined;
 function getBaseMap(): BaseMap {
+  const net = dropStale();
   if (baseMap) return baseMap;
-  const net = getNetwork();
   const streets = new Path2D();
   for (const s of net.streets) streets.addPath(path(s));
   const byClass = (cls: string) => {
     const p = new Path2D();
-    for (const e of net.edges) if (e.class === cls && !e.tunnel) p.addPath(path(e.points));
+    for (const e of net.edges) if (e.class === cls && !e.tunnel && !e.overlay) p.addPath(path(e.points));
     return p;
   };
   baseMap = {
@@ -131,11 +172,13 @@ function getBaseMap(): BaseMap {
     tunnel: path(net.edges[net.tunnelEdge]!.points),
     signals: net.nodes.flatMap((n) =>
       n.signal
-        ? n.edges.map((id) => {
+        ? n.edges.flatMap((id) => {
             const e = net.edges[id]!;
             const dir = e.b === n.id ? 1 : -1;
-            const p = pointOnEdge(e, e.length - 26, dir);
-            return { x: p.x, y: p.y, id: n.id, heading: pointOnEdge(e, e.length, dir).heading };
+            if (!facesSignal(net, e, dir)) return [];
+            // Demo roads are far wider than real ones, so their stop lines sit further back.
+            const p = pointOnEdge(e, e.length - (stopLineM(n) || 26), dir);
+            return [{ x: p.x, y: p.y, z: p.z, id: n.id, heading: pointOnEdge(e, e.length, dir).heading }];
           })
         : [],
     ),
@@ -186,7 +229,7 @@ export function drawHexes(
   ctx: CanvasRenderingContext2D,
   level: ClusterLevel,
   k: number,
-  marks: { alerts: Map<string, "warning" | "critical">; patched: Set<string>; hovered: string | null },
+  marks: HexMarks,
   pulse: number,
 ) {
   const layer = getHexLayer(level);
@@ -244,20 +287,22 @@ export function drawHexes(
   ctx.globalAlpha = 1;
 }
 
-const zonePaths = new Map<string, Path2D>();
-const zonePath = (zone: Geofence) => {
+const zoneShape = (zone: Geofence) => {
+  dropStale();
   const key = `${zone.center}:${zone.rings}`;
-  let outline = zonePaths.get(key);
-  if (!outline) {
-    outline = path(geofenceOutline(zone), true);
-    zonePaths.set(key, outline);
+  let shape = zoneShapes.get(key);
+  if (!shape) {
+    const points = geofenceOutline(zone);
+    shape = { points, path: path(points, true) };
+    zoneShapes.set(key, shape);
   }
-  return outline;
+  return shape;
 };
+export const zoneOutline = (zone: Geofence) => zoneShape(zone).points;
 
 export function drawZones(ctx: CanvasRenderingContext2D, zones: readonly Geofence[], k: number) {
   for (const zone of zones) {
-    const outline = zonePath(zone);
+    const outline = zoneShape(zone).path;
     ctx.fillStyle = ctx.strokeStyle = ZONE_COLOR[zone.kind];
     ctx.globalAlpha = 0.14;
     ctx.fill(outline);
@@ -278,7 +323,7 @@ export function drawZoneLabels(
 ) {
   if (k < 0.045) return;
   for (const zone of zones) {
-    const top = geofenceOutline(zone).reduce((a, b) => (a.y > b.y ? a : b));
+    const top = zoneOutline(zone).reduce((a, b) => (a.y > b.y ? a : b));
     const p = project(top);
     const text = zone.limitKph === null ? zone.name : `${zone.name} ${zone.limitKph}`;
     label(ctx, text, p.x - 30, p.y - 12, ZONE_COLOR[zone.kind]);
@@ -305,6 +350,13 @@ export function drawPriorityCorridors(
   ctx.globalAlpha = 1;
 }
 
+const SIGNAL_COLOR: Record<SignalColor, string> = {
+  green: "#3fae7a",
+  yellow: COLOR.warning,
+  red: "#b4494d",
+};
+const SIGNAL_COLORS = ["green", "yellow", "red"] as const;
+
 export function drawSignals(
   ctx: CanvasRenderingContext2D,
   k: number,
@@ -314,11 +366,11 @@ export function drawSignals(
   if (k < 0.1) return;
   const net = getNetwork();
   const r = Math.max(5, 2.4 / k);
-  for (const green of [true, false]) {
-    ctx.fillStyle = green ? "#3fae7a" : "#b4494d";
+  for (const color of SIGNAL_COLORS) {
+    ctx.fillStyle = SIGNAL_COLOR[color];
     ctx.beginPath();
     for (const s of getBaseMap().signals) {
-      if (signalFor(net, s.id, s.heading, timeS, priority).green !== green) continue;
+      if (signalFor(net, s.id, s.heading, timeS, priority).color !== color) continue;
       ctx.moveTo(s.x + r, s.y);
       ctx.arc(s.x, s.y, r, 0, Math.PI * 2);
     }
@@ -326,8 +378,62 @@ export function drawSignals(
   }
 }
 
-export type Placed = VehicleState & { px: number; py: number };
-export type Project = (p: Point) => Point;
+export type Project = (p: RoadPoint) => Point;
+
+/** The same lights over the 3D map, where circles have to be placed in screen space. */
+export function drawSignalDots(
+  ctx: CanvasRenderingContext2D,
+  k: number,
+  project: Project,
+  timeS: number,
+  priority: SignalPriority,
+) {
+  if (k < 0.1) return;
+  const net = getNetwork();
+  const r = Math.max(2.6, Math.min(6, 5 * k));
+  ctx.lineWidth = 1.4;
+  ctx.strokeStyle = COLOR.ground;
+  for (const s of getBaseMap().signals) {
+    const p = project(s);
+    ctx.fillStyle = SIGNAL_COLOR[signalFor(net, s.id, s.heading, timeS, priority).color];
+    ctx.globalAlpha = 0.22;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, r * 2.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+}
+
+/** Where the person looking at the map really is. */
+export function drawUser(ctx: CanvasRenderingContext2D, p: Point, accuracyPx: number, pulse: number) {
+  ctx.fillStyle = ctx.strokeStyle = COLOR.v2v;
+  if (accuracyPx > 12) {
+    ctx.globalAlpha = 0.1;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, accuracyPx, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 0.8 * (1 - pulse);
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, 8 + pulse * 12, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.globalAlpha = 1;
+  ctx.strokeStyle = COLOR.text;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, 6, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  label(ctx, "You", p.x + 14, p.y);
+}
+
+/** `heading` is in the world, `screenHeading` is how it looks once the map is tilted. */
+export type Placed = VehicleState & { px: number; py: number; screenHeading: number };
 
 const LINK_STYLE: Record<V2xLink["kind"], { color: string; dash: number[]; width: number; alpha: number }> = {
   v2v: { color: COLOR.v2v, dash: [], width: 1, alpha: 0.5 },
@@ -445,7 +551,7 @@ export function drawVehicles(
     } else {
       ctx.save();
       ctx.translate(v.px, v.py);
-      ctx.rotate(-v.heading);
+      ctx.rotate(-v.screenHeading);
       ctx.beginPath();
       ctx.moveTo(size, 0);
       ctx.lineTo(-size * 0.75, size * 0.68);

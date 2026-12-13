@@ -27,23 +27,57 @@ export const districtCellSchema = h3CellSchema.refine(
 /** Simulated nodes represented by the background model, on top of the hero fleet. */
 export const FLEET_TOTAL = 2_431_860;
 
-/** The simulated city sits at the centre of one metro cell. Its streets are synthetic. */
+/** The demo city sits at the centre of one metro cell. Its streets are synthetic. */
 export const HOME_METRO = latLngToCell(48.14, 11.58, H3_RES.metro);
-const [ORIGIN_LAT, ORIGIN_LNG] = cellToLatLng(HOME_METRO) as [number, number];
 const M_PER_DEG_LAT = 111_195;
-const M_PER_DEG_LNG = M_PER_DEG_LAT * Math.cos((ORIGIN_LAT * Math.PI) / 180);
 
+export type LatLng = { lat: number; lng: number };
 export type Point = { x: number; y: number };
+
+const frameAt = (lat: number, lng: number, home?: string) => ({
+  lat,
+  lng,
+  mPerDegLng: M_PER_DEG_LAT * Math.cos((lat * Math.PI) / 180),
+  /** District at the middle of a real place. Undefined in the demo city. */
+  home,
+});
+const [DEMO_LAT, DEMO_LNG] = cellToLatLng(HOME_METRO) as [number, number];
+let frame = frameAt(DEMO_LAT, DEMO_LNG);
+
+/**
+ * Moves local metres onto a real place, or back to the demo city with null. Browser and worker
+ * only: the API serves everyone at once, so it takes the home district as an argument instead.
+ */
+export function setOrigin(origin: LatLng | null) {
+  frame = origin
+    ? frameAt(origin.lat, origin.lng, latLngToCell(origin.lat, origin.lng, H3_RES.district))
+    : frameAt(DEMO_LAT, DEMO_LNG);
+}
+export const homeDistrict = () => frame.home;
+
+const metroOf = (home: string | undefined) =>
+  home === undefined ? HOME_METRO : cellToParent(home, H3_RES.metro);
+
+/** Metro cells the local area reaches into. A real place can sit right on a border. */
+export const coverageMetros = (home = frame.home) =>
+  home === undefined
+    ? [HOME_METRO]
+    : [...new Set([metroOf(home), ...gridDisk(home, 8).map((c) => cellToParent(c, H3_RES.metro))])];
 
 /** Local metres (x east, y north) to latitude and longitude. */
 export const toLatLng = ({ x, y }: Point): [number, number] => [
-  ORIGIN_LAT + y / M_PER_DEG_LAT,
-  ORIGIN_LNG + x / M_PER_DEG_LNG,
+  frame.lat + y / M_PER_DEG_LAT,
+  frame.lng + x / frame.mPerDegLng,
 ];
-export const fromLatLng = (lat: number, lng: number): Point => ({
-  x: (lng - ORIGIN_LNG) * M_PER_DEG_LNG,
-  y: (lat - ORIGIN_LAT) * M_PER_DEG_LAT,
-});
+const projectIn =
+  (f: typeof frame) =>
+  (lat: number, lng: number): Point => ({
+    x: (lng - f.lng) * f.mPerDegLng,
+    y: (lat - f.lat) * M_PER_DEG_LAT,
+  });
+export const fromLatLng = (lat: number, lng: number): Point => projectIn(frame)(lat, lng);
+/** The projection a place will use, available before the simulation moves there. */
+export const projectFrom = ({ lat, lng }: LatLng) => projectIn(frameAt(lat, lng));
 export const pointToCell = (p: Point, res: H3Resolution) => {
   const [lat, lng] = toLatLng(p);
   return latLngToCell(lat, lng, res);
@@ -92,27 +126,36 @@ function toClusters(cells: string[], counts: number[], resolution: H3Resolution)
   }));
 }
 
-let metros: H3Cluster[] | undefined;
-export function metroClusters() {
-  if (metros) return metros;
-  const cells = gridDisk(HOME_METRO, 2);
-  const weights = cells.map((c) => (c === HOME_METRO ? 5 : 0.5 + cellRandom(c) * 1.6));
-  metros = toClusters(cells, apportion(FLEET_TOTAL, weights), H3_RES.metro);
-  return metros;
+const clusterCache = new Map<string, H3Cluster[]>();
+/** Callers choose the home area, so the cache is emptied before it can grow without limit. */
+function remember(key: string, clusters: H3Cluster[]) {
+  if (clusterCache.size >= 600) clusterCache.clear();
+  clusterCache.set(key, clusters);
+  return clusters;
 }
 
-const childCache = new Map<string, H3Cluster[]>();
+/** The fleet gathers around `home`, a district cell, or the demo city when it is undefined. */
+export function metroClusters(home = frame.home) {
+  const key = `metros:${home}`;
+  const cached = clusterCache.get(key);
+  if (cached) return cached;
+  const centre = metroOf(home);
+  const cells = gridDisk(centre, 2);
+  const weights = cells.map((c) => (c === centre ? 5 : 0.5 + cellRandom(c) * 1.6));
+  return remember(key, toClusters(cells, apportion(FLEET_TOTAL, weights), H3_RES.metro));
+}
 
 /** Children of a metro (districts) or of a district (street cells). Counts sum to the parent. */
-export function childClusters(parent: string): H3Cluster[] {
-  const cached = childCache.get(parent);
+export function childClusters(parent: string, home = frame.home): H3Cluster[] {
+  const key = `${parent}:${home}`;
+  const cached = clusterCache.get(key);
   if (cached) return cached;
   const parentRes = getResolution(parent);
   let result: H3Cluster[];
   if (parentRes === H3_RES.metro) {
-    const total = metroClusters().find((c) => c.cell === parent)?.vehicles ?? 0;
+    const total = metroClusters(home).find((c) => c.cell === parent)?.vehicles ?? 0;
     const cells = cellToChildren(parent, H3_RES.district);
-    const core = cellToLatLng(parent);
+    const core = cellToLatLng(home !== undefined && coverageMetros(home).includes(parent) ? home : parent);
     const weights = cells.map((c) => {
       const km = greatCircleDistance(core, cellToLatLng(c), UNITS.km);
       return Math.exp(-((km / 5.5) ** 1.4)) * (0.6 + cellRandom(c) * 0.8) + 0.012;
@@ -120,7 +163,7 @@ export function childClusters(parent: string): H3Cluster[] {
     result = toClusters(cells, apportion(total, weights), H3_RES.district);
   } else if (parentRes === H3_RES.district) {
     const metro = cellToParent(parent, H3_RES.metro);
-    const total = childClusters(metro).find((c) => c.cell === parent)?.vehicles ?? 0;
+    const total = childClusters(metro, home).find((c) => c.cell === parent)?.vehicles ?? 0;
     const cells = cellToChildren(parent, H3_RES.street);
     result = toClusters(
       cells,
@@ -133,13 +176,12 @@ export function childClusters(parent: string): H3Cluster[] {
   } else {
     throw new Error(`No child clusters below resolution ${parentRes}`);
   }
-  childCache.set(parent, result);
-  return result;
+  return remember(key, result);
 }
 
 /** Represented vehicles in one district; zero outside the simulated metros. */
-export function districtFleet(cell: string) {
+export function districtFleet(cell: string, home = frame.home) {
   const metro = cellToParent(cell, H3_RES.metro);
-  if (!metroClusters().some((c) => c.cell === metro)) return 0;
-  return childClusters(metro).find((c) => c.cell === cell)?.vehicles ?? 0;
+  if (!metroClusters(home).some((c) => c.cell === metro)) return 0;
+  return childClusters(metro, home).find((c) => c.cell === cell)?.vehicles ?? 0;
 }

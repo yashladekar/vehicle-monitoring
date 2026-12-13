@@ -9,7 +9,7 @@ import {
   type CanFrame,
   canarySize,
   checkFlashPreconditions,
-  CITY_GEOFENCES,
+  cityGeofences,
   classifyIntrusion,
   completedFlashExchange,
   decodeFrame,
@@ -56,7 +56,16 @@ import {
 } from "@vehicle-monitoring/voc-core";
 import { createRandom } from "@vehicle-monitoring/voc-core/random";
 
-import { getNetwork, pointOnEdge, type RoadEdge, type RoadNetwork } from "./network";
+import {
+  bendsOf,
+  facesSignal,
+  getNetwork,
+  pointOnEdge,
+  type RoadEdge,
+  type RoadNetwork,
+  type RoadPoint,
+  stopLineM,
+} from "./network";
 import type {
   BlackBoxSample,
   CorridorState,
@@ -79,6 +88,8 @@ import { signalFor, type SignalPriority, signalPriority } from "./signals";
 
 export const STEP_S = 0.2;
 const CAR_LENGTH_M = 4.6;
+/** How far past the current road cars look. Real junctions are strings of very short roads. */
+const LOOKAHEAD_M = 120;
 const FLOOD_FPS = ATTACKS.flood.framesPerSec;
 const IDS_WINDOW_MS = 200;
 /** Every car is scanned this often. The one being watched is scanned every second. */
@@ -114,6 +125,7 @@ type Car = {
   heading: number;
   x: number;
   y: number;
+  z: number;
   gear: Gear;
   parkRequested: boolean;
   pulledOver: boolean;
@@ -206,11 +218,26 @@ export class SimulationEngine {
   // --- Setup ---------------------------------------------------------------
 
   private build() {
-    const drivable = this.network.edges.filter((e) => !e.tunnel && !e.bridge && e.length > 260);
+    const open = this.network.edges.filter((e) => !e.tunnel && !e.bridge && !e.overlay);
+    let drivable = open.filter((e) => e.length > 260);
+    if (drivable.length < 12) drivable = open.sort((a, b) => b.length - a.length).slice(0, 40);
     const startPath = (allowTunnel: boolean): Path => {
       const edge = drivable[Math.floor(this.random() * drivable.length)]!;
-      return { steps: [{ edge: edge.id, dir: this.random() < 0.5 ? 1 : -1 }], allowTunnel };
+      const dir = this.random() < 0.5 || edge.oneway ? 1 : -1;
+      return { steps: [{ edge: edge.id, dir }], allowTunnel };
     };
+    const { focus } = this.network;
+    /** The vertex of a road closest to the user. */
+    const nearFocus = (edge: RoadEdge) => {
+      let best = { away: Infinity, s: 0 };
+      edge.points.forEach((p, i) => {
+        const away = Math.hypot(p.x - focus!.x, p.y - focus!.y);
+        if (away < best.away) best = { away, s: edge.cumulative[i]! };
+      });
+      return best;
+    };
+    const home =
+      focus && drivable.reduce((a, b) => (nearFocus(a).away <= nearFocus(b).away ? a : b));
     const convoyPaths = { spoof_convoy: startPath(false), tunnel_convoy: startPath(false) };
 
     this.cars = HERO_FLEET.map((spec, i) => {
@@ -226,7 +253,12 @@ export class SimulationEngine {
                 ? "charger"
                 : "free";
       const convoy = role === "spoof_convoy" || role === "tunnel_convoy";
-      const path = convoy ? convoyPaths[role] : startPath(role === "free");
+      const atHome = role === "driver" ? home : undefined;
+      const path: Path = convoy
+        ? convoyPaths[role]
+        : atHome
+          ? { steps: [{ edge: atHome.id, dir: 1 }], allowTunnel: false }
+          : startPath(role === "free");
       const convoyIndex = role === "spoof_convoy" ? i - 1 : i - 6;
       const length = this.network.edges[path.steps[0]!.edge]!.length;
       const parked = role === "charger";
@@ -235,12 +267,17 @@ export class SimulationEngine {
         role,
         path,
         step: 0,
-        s: convoy ? 200 - convoyIndex * 34 : length * (0.15 + this.random() * 0.6),
+        s: convoy
+          ? 200 - convoyIndex * 34
+          : atHome
+            ? Math.min(nearFocus(atHome).s, length * 0.8)
+            : length * (0.15 + this.random() * 0.6),
         speed: parked ? 0 : 9,
         accel: 0,
         heading: 0,
         x: 0,
         y: 0,
+        z: 0,
         gear: parked ? "P" : "D",
         parkRequested: parked,
         pulledOver: parked,
@@ -320,7 +357,7 @@ export class SimulationEngine {
   }
 
   private setGeofences(zones: Geofence[]) {
-    this.geofences = [...CITY_GEOFENCES, ...zones];
+    this.geofences = [...cityGeofences(this.network.centre, this.network.school), ...zones];
     this.zonesByCell.clear();
     for (const zone of this.geofences)
       for (const cell of geofenceCells(zone)) {
@@ -469,8 +506,9 @@ export class SimulationEngine {
         this.event("security", car, "Rogue node evicted and bus keys rotated. Trust restored.");
         break;
       }
+      case "init":
       case "speed":
-        // Handled by the worker loop, which decides how many steps to run per tick.
+        // Handled by the worker, which builds the engine and decides how many steps to run per tick.
         break;
       case "reset":
         this.reset();
@@ -578,7 +616,7 @@ export class SimulationEngine {
     this.tunnelMinGap = Infinity;
     this.begin("tunnel", convoy[0]!);
     this.completeStep("tunnel", "approach");
-    this.event("info", convoy[0]!, "Convoy of five staged at the river tunnel");
+    this.event("info", convoy[0]!, `Convoy of five staged at the ${this.network.deadZoneName}`);
   }
 
   private leader = (role: Role) => this.cars.find((c) => c.role === role)!;
@@ -596,7 +634,7 @@ export class SimulationEngine {
   private longestQuietEdge(): PathStep {
     const used = new Set(this.cars.map((c) => this.edgeOf(c).id));
     const edge = this.network.edges
-      .filter((e) => !e.tunnel && !used.has(e.id))
+      .filter((e) => !e.tunnel && !e.overlay && !used.has(e.id))
       .reduce((a, b) => (a.length > b.length ? a : b));
     return { edge: edge.id, dir: 1 };
   }
@@ -811,6 +849,7 @@ export class SimulationEngine {
     const p = pointOnEdge(this.edgeOf(car), car.s, this.dirOf(car));
     car.x = p.x;
     car.y = p.y;
+    car.z = p.z;
     car.heading = p.heading;
   }
 
@@ -827,22 +866,43 @@ export class SimulationEngine {
     return lanes;
   }
 
+  /** Highest speed that still allows slowing gently for every bend ahead on this road, if any. */
+  private bendSpeed(edge: RoadEdge, dir: 1 | -1, s: number, lead: number) {
+    let speed = Infinity;
+    for (const bend of bendsOf(edge)) {
+      const from = dir === 1 ? bend.from : edge.length - bend.to;
+      const to = dir === 1 ? bend.to : edge.length - bend.from;
+      if (to < s) continue;
+      const away = lead + Math.max(0, from - s);
+      speed = Math.min(speed, Math.sqrt(bend.speed ** 2 + 2 * 1.8 * away));
+    }
+    return speed;
+  }
+
   /** The road after the current one, chosen once and then shared by the whole path. */
-  private nextStep(car: Car): PathStep {
-    const known = car.path.steps[car.step + 1];
+  private nextStep(car: Car, after = car.step): PathStep {
+    const known = car.path.steps[after + 1];
     if (known) return known;
-    const current = car.path.steps[car.step]!;
+    const current = car.path.steps[after]!;
     const edge = this.network.edges[current.edge]!;
     const nodeId = current.dir === 1 ? edge.b : edge.a;
     const heading = pointOnEdge(edge, edge.length, current.dir).heading;
-    const options = this.network.nodes[nodeId]!.edges.filter(
-      (id) => id !== edge.id && (car.path.allowTunnel || !this.network.edges[id]!.tunnel),
-    ).map((id) => {
+    const recent = new Set(car.path.steps.slice(Math.max(0, after - 4), after).map((x) => x.edge));
+    const options = this.network.nodes[nodeId]!.edges.filter((id) => {
+      const next = this.network.edges[id]!;
+      return (
+        id !== edge.id &&
+        (car.path.allowTunnel || !next.tunnel) &&
+        (!next.oneway || next.a === nodeId)
+      );
+    }).map((id) => {
       const next = this.network.edges[id]!;
       const dir: 1 | -1 = next.a === nodeId ? 1 : -1;
       const turn = Math.abs(angleDiff(pointOnEdge(next, 0, dir).heading, heading));
       const importance = next.class === "arterial" ? 1.6 : next.class === "primary" ? 1.3 : 1;
-      return { step: { edge: id, dir }, weight: importance * Math.exp(-turn * 0.9) };
+      // Circling a small one-way loop would end with a convoy blocked by its own last car.
+      const again = recent.has(id) ? 0.01 : 1;
+      return { step: { edge: id, dir }, weight: importance * Math.exp(-turn * 0.9) * again };
     });
     // With nowhere else to go, turn around.
     let chosen: PathStep = { edge: edge.id, dir: current.dir === 1 ? -1 : 1 };
@@ -864,8 +924,6 @@ export class SimulationEngine {
     }
     const step = car.path.steps[car.step]!;
     const edge = this.network.edges[step.edge]!;
-    const next = this.nextStep(car);
-    const toEnd = edge.length - car.s;
 
     let gap = Infinity;
     let leadSpeed = 0;
@@ -876,15 +934,33 @@ export class SimulationEngine {
       }
     };
     for (const other of lanes.get(`${step.edge}:${step.dir}`) ?? []) consider(other, other.s - car.s);
-    if (gap === Infinity)
-      for (const other of lanes.get(`${next.edge}:${next.dir}`) ?? [])
-        consider(other, toEnd + other.s);
 
-    const endHeading = pointOnEdge(edge, edge.length, step.dir).heading;
-    const nextEdge = this.network.edges[next.edge]!;
-    const turn = Math.abs(angleDiff(pointOnEdge(nextEdge, 0, next.dir).heading, endHeading));
-    const cornerSpeed = turn < 0.35 ? nextEdge.limitMps : Math.max(5, 15 - turn * 7);
-    let target = Math.min(edge.limitMps, Math.sqrt(cornerSpeed ** 2 + 2 * 1.8 * toEnd));
+    let target = Math.min(edge.limitMps, this.bendSpeed(edge, step.dir, car.s, 0));
+    let light: { nodeId: number; heading: number; distance: number } | null = null;
+    let from = step;
+    let fromEdge = edge;
+    let toEnd = edge.length - car.s;
+    for (let i = car.step; ; i++) {
+      const next = this.nextStep(car, i);
+      const nextEdge = this.network.edges[next.edge]!;
+      if (gap === Infinity)
+        for (const other of lanes.get(`${next.edge}:${next.dir}`) ?? [])
+          consider(other, toEnd + other.s);
+      const { heading } = pointOnEdge(fromEdge, fromEdge.length, from.dir);
+      const turn = Math.abs(angleDiff(pointOnEdge(nextEdge, 0, next.dir).heading, heading));
+      const cornerSpeed = turn < 0.35 ? nextEdge.limitMps : Math.max(5, 15 - turn * 7);
+      target = Math.min(
+        target,
+        Math.sqrt(cornerSpeed ** 2 + 2 * 1.8 * toEnd),
+        this.bendSpeed(nextEdge, next.dir, 0, toEnd),
+      );
+      if (!light && toEnd < 260 && facesSignal(this.network, fromEdge, from.dir))
+        light = { nodeId: from.dir === 1 ? fromEdge.b : fromEdge.a, heading, distance: toEnd };
+      toEnd += nextEdge.length;
+      if (toEnd >= LOOKAHEAD_M) break;
+      from = next;
+      fromEdge = nextEdge;
+    }
     if (this.timeS < car.cautionUntil) target = Math.min(target, 6);
 
     const hazard = this.hazardAhead(car);
@@ -902,19 +978,20 @@ export class SimulationEngine {
     if (car.speedAssist && car.zoneLimitMps !== null && car.zoneLimitMps < target)
       accel = Math.min(accel, Math.max(-2.5, idm(car.speed, car.zoneLimitMps, Infinity, 0)));
 
-    const nodeId = step.dir === 1 ? edge.b : edge.a;
-    if (this.network.nodes[nodeId]!.signal && toEnd < 260) {
-      const light = signalFor(this.network, nodeId, endHeading, this.timeS, this.priority);
-      const canStop = toEnd > car.speed ** 2 / (2 * 4.5);
-      if (!light.green && canStop) {
+    if (light) {
+      const { nodeId, heading } = light;
+      const distance = light.distance - stopLineM(this.network.nodes[nodeId]!);
+      const signal = signalFor(this.network, nodeId, heading, this.timeS, this.priority);
+      const canStop = distance > car.speed ** 2 / (2 * 4.5);
+      if (!signal.green && canStop) {
         car.signalNode = nodeId;
         // Green-light speed advice: arrive as it changes rather than stopping.
-        const advised = toEnd / Math.max(0.5, light.secondsToChange);
+        const advised = distance / Math.max(0.5, signal.secondsToChange);
         accel = Math.min(
           accel,
           advised > 4.5 && advised < target
             ? idm(car.speed, advised, Infinity, 0)
-            : idm(car.speed, target, toEnd + 2, 0),
+            : idm(car.speed, target, distance + 2, 0),
         );
       }
     }
@@ -1322,12 +1399,12 @@ export class SimulationEngine {
     const leadInside = this.edgeOf(lead).tunnel;
     if (leadInside && !done.has("offline")) {
       this.completeStep("tunnel", "offline");
-      this.event("v2n", lead, "Cellular link lost in tunnel. Buffering logs on board.");
+      this.event("v2n", lead, "Cellular link lost. Buffering logs on board.");
     }
     if (leadInside && !done.has("brake") && lead.s > tunnel.length * 0.5) {
       this.completeStep("tunnel", "brake");
       lead.emergencyUntil = this.timeS + 6;
-      this.capture(lead, "Emergency brake in the tunnel");
+      this.capture(lead, `Emergency brake in the ${this.network.deadZoneName}`);
       const trailing = this.peersOf(lead).filter((c) => c.role === "tunnel_convoy");
       for (const car of trailing) {
         car.cautionUntil = this.timeS + 7;
@@ -1439,7 +1516,7 @@ export class SimulationEngine {
 
   private links(): V2xLink[] {
     const links: V2xLink[] = [];
-    const at = (c: { x: number; y: number }) => ({ x: c.x, y: c.y });
+    const at = (c: RoadPoint) => ({ x: c.x, y: c.y, z: c.z });
     for (let i = 0; i < this.cars.length; i++) {
       const a = this.cars[i]!;
       if (a.signalNode !== null) {
@@ -1577,6 +1654,7 @@ export class SimulationEngine {
         id: car.spec.id,
         x: car.x,
         y: car.y,
+        z: car.z,
         heading: car.heading,
         speedKph: car.speed * 3.6,
         gear: car.gear,

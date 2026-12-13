@@ -3,10 +3,11 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev --port 3001",
-    "build": "next build",
+    "map:worker": "node scripts/copy-map-worker.mjs",
+    "dev": "pnpm run map:worker && next dev --port 3001",
+    "build": "pnpm run map:worker && next build",
     "check-types": "tsc --noEmit",
-    "start": "next start",
+    "start": "pnpm run map:worker && next start",
     "env:generate": "varlock codegen",
     "test": "vitest run"
   },
@@ -27,6 +28,7 @@
     "better-auth": "catalog:",
     "h3-js": "^4.5.0",
     "lucide-react": "catalog:",
+    "maplibre-gl": "^6.22.0",
     "next": "^16.4.6",
     "next-themes": "catalog:",
     "react": "catalog:",
@@ -39,6 +41,7 @@
   "devDependencies": {
     "@tailwindcss/postcss": "catalog:",
     "@tanstack/react-query-devtools": "^5.108.7",
+    "@types/geojson": "^7946.0.16",
     "@types/node": "catalog:",
     "@types/react": "catalog:",
     "@types/react-dom": "catalog:",

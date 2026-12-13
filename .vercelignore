@@ -10,3 +10,10 @@
 local.db
 local.db-*
 .alchemy/
+
+# Local build output and caches: large, and can contain local env values.
+.turbo
+**/.turbo
+**/.next
+**/dist
+**/*.tsbuildinfo

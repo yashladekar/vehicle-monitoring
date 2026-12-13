@@ -1,0 +1,162 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "2950d98f-27d9-471d-9f8a-fde0ea70bee8",
+  "prevIds": [
+    "19874882-7577-4d96-8525-86de1bb19fee"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "live_telemetry"
+      ],
+      "writes": [
+        "s|tbl|public.live_telemetry",
+        "n|tbl|public.live_telemetry",
+        "e|tbl|public.live_telemetry",
+        "n|rel|public.live_telemetry",
+        "n|type|public.live_telemetry",
+        "n|rel|public.live_telemetry_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "live_telemetry"
+      ],
+      "writes": [
+        "s|fk|public.live_telemetry.live_telemetry_vehicle_id_vehicles_id_fkey",
+        "n|fk|public.live_telemetry.live_telemetry_vehicle_id_vehicles_id_fkey",
+        "e|fk|public.live_telemetry.live_telemetry_vehicle_id_vehicles_id_fkey",
+        "n|con|public.live_telemetry.live_telemetry_vehicle_id_vehicles_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.live_telemetry",
+        "n|sch|public",
+        "n|tbl|public.vehicles",
+        "n|sch|public",
+        "n|col|public.live_telemetry.vehicle_id",
+        "n|col|public.vehicles.id",
+        "e|uniqueness|public.vehicles.id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "live_telemetry",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "live_telemetry",
+        "name": "demo_session_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "live_telemetry",
+        "name": "vehicle_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "live_telemetry",
+        "name": "sample",
+        "type": "jsonb",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "live_telemetry",
+        "name": "received_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "live_telemetry",
+        "name": "live_telemetry_vehicle_id_vehicles_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "vehicle_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "vehicles",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "NO ACTION",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "live_telemetry",
+        "name": "live_telemetry_pkey",
+        "columns": [
+          "demo_session_id",
+          "vehicle_id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    }
+  ]
+}

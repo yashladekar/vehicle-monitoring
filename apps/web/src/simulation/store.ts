@@ -2,7 +2,7 @@
 
 import { useSyncExternalStore } from "react";
 
-import type { BlackBoxRecording, SimCommand, SimEvent, SimIncident, SimMessage, Snapshot } from "./protocol";
+import type { BlackBoxRecording, Place, SimCommand, SimEvent, SimIncident, SimMessage, Snapshot } from "./protocol";
 
 export type IncidentRecord = SimIncident & { status: "open" | "scheduled" | "resolved" };
 
@@ -45,7 +45,15 @@ export class SimulationStore {
     receivedAt: 0,
   };
 
-  start() {
+  /** Stops the worker and forgets its city, so the next start can run somewhere else. */
+  clear() {
+    this.worker?.terminate();
+    this.worker = null;
+    this.frames = { previous: null, current: null, receivedAt: 0 };
+    this.set(INITIAL_STATE);
+  }
+
+  start(place: Place | null) {
     const worker = new Worker(new URL("../workers/simulation.worker.ts", import.meta.url), {
       type: "module",
     });
@@ -55,6 +63,7 @@ export class SimulationStore {
       this.set({ failed: true });
     };
     this.worker = worker;
+    this.send({ type: "init", place });
     return () => {
       worker.terminate();
       if (this.worker === worker) this.worker = null;

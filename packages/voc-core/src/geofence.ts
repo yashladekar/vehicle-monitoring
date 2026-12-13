@@ -40,24 +40,28 @@ export const geofenceOutline = (g: Pick<Geofence, "center" | "rings">): Point[] 
   cellsToMultiPolygon(geofenceCells(g))[0]![0]!.map(([lat, lng]) => fromLatLng(lat!, lng!));
 
 /** Zones every session starts with. They are part of the simulated city, so they are not stored. */
-export const CITY_GEOFENCES: readonly Geofence[] = [
+export const cityGeofences = (
+  centre = { name: "Old town", at: { x: 0, y: 0 } },
+  school = { name: "West school zone", at: { x: -3072, y: 0 } },
+): readonly Geofence[] => [
   {
     id: "00000000-0000-4000-8000-000000000001",
-    name: "Old town",
+    name: centre.name,
     kind: "low_emission",
-    center: pointToCell({ x: 0, y: 0 }, H3_RES.street),
+    center: pointToCell(centre.at, H3_RES.street),
     rings: 1,
     limitKph: null,
   },
   {
     id: "00000000-0000-4000-8000-000000000002",
-    name: "West school zone",
+    name: school.name,
     kind: "speed_limit",
-    center: pointToCell({ x: -3072, y: 0 }, H3_RES.street),
+    center: pointToCell(school.at, H3_RES.street),
     rings: 1,
     limitKph: 30,
   },
 ];
+export const CITY_GEOFENCES = cityGeofences();
 
 /** Over the limit by more than this counts as a violation, which allows for sensor error. */
 export const SPEED_TOLERANCE_KPH = 5;

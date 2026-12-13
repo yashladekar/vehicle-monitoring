@@ -38,7 +38,7 @@ beforeEach(() => {
   demoSessionId = crypto.randomUUID();
 });
 
-async function report(vehicleId: string, dtc: "P0118" | "U0100") {
+async function report(vehicleId: string, dtc: "P0118" | "U0100" | "C0750") {
   const id = crypto.randomUUID();
   await api.fleet.reportIncident({
     demoSessionId,
@@ -100,6 +100,30 @@ describe("fleet", () => {
     await expect(
       api.fleet.getClusters({ demoSessionId, resolution: 9, parent: HOME_METRO }),
     ).rejects.toThrow();
+  });
+
+  it("frees the booking when its fault is closed, so the next one can be booked", async () => {
+    const vehicleId = DRIVER_VEHICLE_ID;
+    const query = { demoSessionId, vehicleId, dtc: "C0750" as const, position: { x: 0, y: 0 } };
+    for (let round = 0; round < 2; round++) {
+      const incidentId = await report(vehicleId, "C0750");
+      const { garages } = await api.service.findGarages(query);
+      const slot = garages[0]!.slots[0]!;
+      await api.service.bookOrder({
+        demoSessionId, vehicleId, dtc: "C0750", incidentId, garageId: garages[0]!.id, slot,
+      });
+      expect(await api.service.listOpenOrders({ demoSessionId })).toHaveLength(1);
+      await api.fleet.closeIncident({ demoSessionId, id: incidentId });
+      expect(await api.service.listOpenOrders({ demoSessionId })).toEqual([]);
+    }
+  });
+
+  it("stores a waterlogged road", async () => {
+    const hazard = {
+      id: crypto.randomUUID(), kind: "waterlogging" as const, cell, lat: 48.1, lng: 11.5, reportedBy: DRIVER_VEHICLE_ID,
+    };
+    await api.fleet.reportHazard({ demoSessionId, hazard });
+    expect(await api.fleet.listHazards({ demoSessionId })).toMatchObject([{ kind: "waterlogging" }]);
   });
 
   it("confirms a known hazard instead of duplicating it", async () => {

@@ -14,6 +14,7 @@ export async function createContext({ req }: CreateFastifyContextOptions): Promi
     db,
     session,
     socAdminEmail: ENV.SOC_ADMIN_EMAIL || undefined,
+    trafficApiKey: ENV.TRAFFIC_API_KEY || undefined,
   };
 }
 

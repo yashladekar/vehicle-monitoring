@@ -8,7 +8,16 @@ import {
   type DtcCode,
   getHeroVehicle,
 } from "@vehicle-monitoring/voc-core";
-import { RotateCcw, ShieldAlert, Thermometer, WifiOff } from "lucide-react";
+import {
+  CloudRain,
+  OctagonX,
+  RotateCcw,
+  ShieldAlert,
+  Siren,
+  Thermometer,
+  TrafficCone,
+  WifiOff,
+} from "lucide-react";
 
 import { SCENARIO_STEPS, type ScenarioId } from "@/simulation/protocol";
 import { simulation, useSim, useVehicle } from "@/simulation/store";
@@ -19,6 +28,10 @@ const SCENARIOS: { id: ScenarioId; label: string; icon: typeof ShieldAlert }[] =
   { id: "can_spoof", label: "CAN spoof attack", icon: ShieldAlert },
   { id: "cooling_drift", label: "Cooling valve drift", icon: Thermometer },
   { id: "tunnel", label: "Tunnel dead zone", icon: WifiOff },
+  { id: "collision", label: "Junction collision", icon: Siren },
+  { id: "road_hazard", label: "Waterlogged road", icon: CloudRain },
+  { id: "breakdown", label: "Flyover breakdown", icon: TrafficCone },
+  { id: "red_light", label: "Red light violation", icon: OctagonX },
 ];
 
 export function DemoDirector() {
@@ -105,7 +118,7 @@ function ScenarioProgress() {
   const steps = SCENARIO_STEPS[scenario.id];
   const nextStep = steps.find((s) => !scenario.done.includes(s.id));
   const id = scenario.vehicleId;
-  const booking = bookings.find((b) => b.vehicleId === id && b.dtc === "P0118");
+  const booking = bookings.find((b) => b.vehicleId === id);
 
   let action: { label: string; run: () => void; disabled?: boolean } | null = null;
   if (nextStep?.id === "refused")
@@ -128,7 +141,13 @@ function ScenarioProgress() {
           disabled: deploying || vehicle?.gear !== "P",
         }
       : { label: "Sign off the release", run: () => void approveAsDemo() };
-  else if (nextStep?.id === "booked" && persona !== "driver")
+  else if (
+    persona !== "driver" &&
+    ((scenario.id === "collision" && scenario.done.includes("impact")) ||
+      (scenario.id === "road_hazard" && scenario.done.includes("denm")))
+  )
+    action = { label: "See the driver's view", run: () => setPersona("driver") };
+  else if ((nextStep?.id === "booked" || nextStep?.id === "ticket") && persona !== "driver")
     action = { label: "Open driver app", run: () => setPersona("driver") };
   else if (nextStep?.id === "serviced" && booking)
     action = { label: "Complete the visit", run: () => void completeService(booking) };

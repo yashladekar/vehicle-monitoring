@@ -7,11 +7,13 @@ import { createRandom } from "@vehicle-monitoring/voc-core/random";
  */
 
 export type RoadClass = "arterial" | "primary" | "secondary";
+/** `z` is metres above the ground, left out where the road is on it. */
+export type RoadPoint = Point & { z?: number };
 export type RoadEdge = {
   id: number;
   a: number;
   b: number;
-  points: Point[];
+  points: RoadPoint[];
   /** Cumulative distance at each point. */
   cumulative: number[];
   length: number;
@@ -19,8 +21,22 @@ export type RoadEdge = {
   limitMps: number;
   tunnel: boolean;
   bridge: boolean;
+  /** Driven from a to b only. */
+  oneway?: boolean;
+  /** Laid over real roads for the dead zone scenario, so ordinary traffic never joins it. */
+  overlay?: boolean;
+  name?: string;
 };
-export type RoadNode = Point & { id: number; edges: number[]; signal: boolean; phase: number };
+export type RoadNode = RoadPoint & {
+  id: number;
+  edges: number[];
+  signal: boolean;
+  phase: number;
+  /** Nodes of one real junction share its id, phase and rotation. */
+  junction?: number;
+  /** Heading of the main road, so skewed crossings still split into two phases. */
+  rotation?: number;
+};
 export type SignalAxis = "ew" | "ns";
 export type Corridor = {
   id: string;
@@ -31,6 +47,10 @@ export type Corridor = {
 };
 export const signalAxis = (heading: number): SignalAxis =>
   Math.abs(Math.cos(heading)) >= Math.SQRT1_2 ? "ew" : "ns";
+
+/** Which of the two signal phases serves traffic reaching a node with this heading. */
+export const nodeAxis = (node: RoadNode, heading: number) =>
+  signalAxis(heading - (node.rotation ?? 0));
 
 export type RoadNetwork = {
   nodes: RoadNode[];
@@ -43,6 +63,17 @@ export type RoadNetwork = {
   tunnelRoute: number[];
   tunnelEdge: number;
   corridors: Corridor[];
+  /** What the scenario calls the stretch without coverage. */
+  deadZoneName: string;
+  /** Metres a car keeps from the centre line, positive to the right of travel. */
+  laneOffset: { driving: number; parked: number };
+  /** Built-in zones. The demo city uses the defaults. */
+  centre?: { name: string; at: Point };
+  school?: { name: string; at: Point };
+  /** Where the driver's car starts. */
+  focus?: Point;
+  /** Raised roads, drivable or not, for drawing. */
+  decks?: { points: RoadPoint[]; class: RoadClass; oneway: boolean }[];
 };
 
 const RINGS = [450, 1000, 1650, 2400, 3250, 4200, 5200];
@@ -229,11 +260,52 @@ export function buildNetwork(): RoadNetwork {
     riverWidth: RIVER_WIDTH,
     tunnelRoute: [eastbound(1), tunnelEdge, eastbound(3)],
     tunnelEdge,
+    deadZoneName: "river tunnel",
+    laneOffset: { driving: 8, parked: 24 },
   };
 }
 
-let cached: RoadNetwork | undefined;
-export const getNetwork = () => (cached ??= buildNetwork());
+let demo: RoadNetwork | undefined;
+let active: RoadNetwork | null = null;
+/** The roads of the active place, or the demo city when there is none. */
+export const getNetwork = () => active ?? (demo ??= buildNetwork());
+export const setNetwork = (network: RoadNetwork | null) => {
+  active = network;
+};
+
+/** Real junctions end at the middle of the crossing, so their stop lines sit before it. */
+export const stopLineM = (node: RoadNode) => (node.junction === undefined ? 0 : 10);
+
+/** Comfortable sideways acceleration, in m/s². */
+const LATERAL_MPS2 = 2.5;
+/** Curvature is measured over this far each way, which smooths out how finely a road was drawn. */
+const BEND_REACH_M = 12;
+export type Bend = { from: number; to: number; speed: number };
+const bendCache = new WeakMap<RoadEdge, Bend[]>();
+
+/** Stretches too tight for the road's limit, measured from its `a` end. */
+export function bendsOf(edge: RoadEdge): Bend[] {
+  let bends = bendCache.get(edge);
+  if (!bends) {
+    bends = edge.cumulative.slice(1, -1).flatMap((s) => {
+      const before = pointOnEdge(edge, s - BEND_REACH_M, 1).heading;
+      const after = pointOnEdge(edge, s + BEND_REACH_M, 1).heading;
+      const turn = Math.abs(Math.atan2(Math.sin(after - before), Math.cos(after - before)));
+      const speed = Math.max(4, Math.sqrt((LATERAL_MPS2 * 2 * BEND_REACH_M) / Math.max(turn, 1e-6)));
+      return speed < edge.limitMps ? [{ from: s - BEND_REACH_M, to: s + BEND_REACH_M, speed }] : [];
+    });
+    bendCache.set(edge, bends);
+  }
+  return bends;
+}
+
+/** Whether traffic on `edge` is heading for a signal, rather than already inside its junction. */
+export function facesSignal(network: RoadNetwork, edge: RoadEdge, dir: 1 | -1) {
+  if (edge.oneway && dir === -1) return false;
+  const from = network.nodes[dir === 1 ? edge.a : edge.b]!;
+  const to = network.nodes[dir === 1 ? edge.b : edge.a]!;
+  return to.signal && (to.junction === undefined || to.junction !== from.junction);
+}
 
 /** Position and heading `s` metres along an edge; dir -1 travels from b to a. */
 export function pointOnEdge(edge: RoadEdge, s: number, dir: 1 | -1) {
@@ -247,6 +319,7 @@ export function pointOnEdge(edge: RoadEdge, s: number, dir: 1 | -1) {
   return {
     x: p.x + (q.x - p.x) * k,
     y: p.y + (q.y - p.y) * k,
+    z: (p.z ?? 0) + ((q.z ?? 0) - (p.z ?? 0)) * k,
     heading: Math.atan2((q.y - p.y) * dir, (q.x - p.x) * dir),
   };
 }

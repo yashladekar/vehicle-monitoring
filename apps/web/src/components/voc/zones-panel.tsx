@@ -49,9 +49,10 @@ export function ZonesPanel({ draft, setDraft }: Props) {
   const zones = useSim((s) => s.snapshot?.geofences);
   const violations = useSim((s) => s.snapshot?.violations);
   const corridors = useSim((s) => s.snapshot?.corridors);
+  const redLights = useSim((s) => s.snapshot?.redLights);
   const now = useSim((s) => Math.floor(s.snapshot?.timeS ?? 0));
   const { select } = useVoc();
-  if (!zones || !violations || !corridors) return null;
+  if (!zones || !violations || !corridors || !redLights) return null;
 
   return (
     <>
@@ -89,6 +90,32 @@ export function ZonesPanel({ draft, setDraft }: Props) {
         )}
       </Section>
 
+      <Section title="Red lights" aside={String(redLights.length)}>
+        {redLights.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No car has crossed a red light.</p>
+        ) : (
+          <ul className="space-y-2 text-xs">
+            {redLights.map((r) => (
+              <li key={r.id}>
+                <button
+                  type="button"
+                  onClick={() => select(r.vehicleId)}
+                  className="w-full text-left hover:underline"
+                >
+                  <span className="flex justify-between gap-2">
+                    <span className="font-semibold">{r.vehicleId}</span>
+                    <span className="text-muted-foreground tabular-nums">{formatAgo(now - r.timeS)}</span>
+                  </span>
+                  <span className="text-muted-foreground">
+                    Crossed on red at {Math.round(r.speedKph)} km/h{r.road && `, ${r.road}`}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Section>
+
       <Section title="Violations" aside={String(violations.length)}>
         {violations.length === 0 ? (
           <p className="text-sm text-muted-foreground">Every car in a zone is following its rule.</p>
@@ -123,7 +150,7 @@ export function ZonesPanel({ draft, setDraft }: Props) {
 
 function CorridorRow({ corridor }: { corridor: CorridorState }) {
   const { id, priority, meanKph, baselineKph } = corridor;
-  const name = getNetwork().corridors.find((c) => c.id === id)!.name;
+  const name = getNetwork().corridors.find((c) => c.id === id)?.name ?? id;
   return (
     <div className="text-xs">
       <label className="flex items-center justify-between gap-3">

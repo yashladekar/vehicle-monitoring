@@ -1,0 +1,39 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "b5c4a5e7-102b-42ad-9705-a7854c3eaff7",
+  "prevIds": [
+    "2950d98f-27d9-471d-9f8a-fde0ea70bee8"
+  ],
+  "footprints": [
+    {
+      "statementType": "alter_enum",
+      "statementTarget": [
+        "enum",
+        "public",
+        "hazard_kind"
+      ],
+      "writes": [
+        "s|enum|public.hazard_kind"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "alter",
+      "key": "enums\u0000[\"public\",\"hazard_kind\"]",
+      "set": {
+        "values": [
+          "pothole",
+          "black_ice",
+          "debris",
+          "waterlogging"
+        ]
+      }
+    }
+  ]
+}

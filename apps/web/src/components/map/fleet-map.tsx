@@ -10,13 +10,15 @@ import {
   shortCell,
 } from "@vehicle-monitoring/voc-core";
 import { cn } from "@vehicle-monitoring/ui/lib/utils";
-import { Crosshair, Minus, Plus } from "lucide-react";
+import { Box, Crosshair, LocateFixed, Minus, Plus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
-import { getNetwork } from "@/simulation/network";
+import { getNetwork, type RoadPoint } from "@/simulation/network";
+import { getPlace, hasLeftArea, retryLocation, usePlace, userPoint } from "@/simulation/place";
 import { signalPriority } from "@/simulation/signals";
 import { simulation, useSim } from "@/simulation/store";
 
+import type { Basemap } from "./basemap";
 import {
   type ClusterLevel,
   COLOR,
@@ -25,8 +27,11 @@ import {
   drawHexes,
   drawLinks,
   drawPriorityCorridors,
+  drawRoadIncidents,
   drawRoads,
+  drawSignalDots,
   drawSignals,
+  drawUser,
   drawVehicles,
   drawWater,
   drawZoneLabels,
@@ -38,11 +43,17 @@ import {
   type View,
   ZONE_COLOR,
 } from "./layers";
+import { useTraffic } from "./use-traffic";
 
 const MIN_K = 0.0035;
 const MAX_K = 1.2;
+/** Real streets have more to see up close than the demo city. */
+const MAX_LIVE_K = 4;
 const FOLLOW_K = 0.55;
-const clampK = (k: number) => Math.max(MIN_K, Math.min(MAX_K, k));
+const USER_K = 0.45;
+const PITCH_3D = 55;
+const clampK = (k: number) =>
+  Math.max(MIN_K, Math.min(getPlace().place ? MAX_LIVE_K : MAX_K, k));
 
 type Hover = { x: number; y: number; flip: boolean; cell: string; vehicles: number; evShare: number };
 
@@ -71,6 +82,11 @@ export function FleetMap({
 }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const basemapRef = useRef<HTMLDivElement>(null);
+  const place = usePlace((s) => s.place);
+  const traffic = useTraffic();
+  const [tilted, setTilted] = useState(!minimal);
+  const [streets, setStreets] = useState<"loading" | "ready" | "failed">("loading");
   const [level, setLevel] = useState<ClusterLevel>("district");
   const [hover, setHover] = useState<Hover | null>(null);
   const [following, setFollowing] = useState(true);
@@ -80,12 +96,17 @@ export function FleetMap({
     view: { x: 0, y: 0, k: LEVEL_ZOOM.district } as View,
     target: null as View | null,
     size: { w: 1, h: 1 },
+    pitch: 0,
+    targetPitch: minimal ? 0 : PITCH_3D,
+    /** Real streets under the canvas, once they have loaded. */
+    base: null as Basemap | null,
     follow: true,
     selectedId,
     onSelect,
     patched: new Set(patchedDistricts),
     draftZone,
     onPickPoint,
+    traffic: traffic.incidents,
     hovered: null as string | null,
     placed: [] as Placed[],
   });
@@ -95,7 +116,8 @@ export function FleetMap({
     live.current.patched = new Set(patchedDistricts);
     live.current.draftZone = draftZone;
     live.current.onPickPoint = onPickPoint;
-  }, [draftZone, onPickPoint, onSelect, patchedDistricts]);
+    live.current.traffic = traffic.incidents;
+  }, [draftZone, onPickPoint, onSelect, patchedDistricts, traffic]);
 
   useEffect(() => {
     live.current.selectedId = selectedId;
@@ -112,6 +134,11 @@ export function FleetMap({
     let frame = 0;
     let shownLevel: ClusterLevel = "district";
     let fitted = false;
+    const user = userPoint();
+    if (user) {
+      state.view = { ...user, k: USER_K };
+      fitted = true;
+    }
 
     const resize = new ResizeObserver(([entry]) => {
       const { width, height } = entry!.contentRect;
@@ -119,6 +146,7 @@ export function FleetMap({
       state.size = { w: width, h: height };
       canvas.width = Math.max(1, Math.round(width * dpr));
       canvas.height = Math.max(1, Math.round(height * dpr));
+      state.base?.resize();
       if (!fitted && width > 0) {
         fitted = true;
         state.view.k = clampK(Math.min(width / 14_500, height / 11_500));
@@ -126,11 +154,11 @@ export function FleetMap({
     });
     resize.observe(host);
 
-    const place = (now: number): Placed[] => {
+    const placeVehicles = (now: number, project: (p: RoadPoint) => Point): Placed[] => {
       const { previous, current, receivedAt } = simulation.frames;
       if (!current) return [];
       const t = previous ? Math.min(1, (now - receivedAt) / 200) : 1;
-      const { view, size } = state;
+      const { laneOffset } = getNetwork();
       return current.vehicles.map((v, i) => {
         const p = previous?.vehicles[i];
         // A jump this large is a staged scenario or a reset, not driving.
@@ -142,24 +170,28 @@ export function FleetMap({
           const turn = Math.atan2(Math.sin(v.heading - p.heading), Math.cos(v.heading - p.heading));
           heading = p.heading + turn * t;
         }
-        // Offset to the right-hand lane; parked cars sit further out on the shoulder.
-        const lane = v.gear === "P" ? 24 : 8;
+        // Offset to the driving lane; parked cars sit further out on the shoulder.
+        const lane = v.gear === "P" ? laneOffset.parked : laneOffset.driving;
         const lx = x + Math.sin(heading) * lane;
         const ly = y - Math.cos(heading) * lane;
+        const z = glide ? p.z + (v.z - p.z) * t : v.z;
+        const at = project({ x: lx, y: ly, z });
+        const ahead = project({ x: lx + Math.cos(heading) * 8, y: ly + Math.sin(heading) * 8, z });
         return {
           ...v,
           x: lx,
           y: ly,
           heading,
-          px: (lx - view.x) * view.k + size.w / 2,
-          py: size.h / 2 - (ly - view.y) * view.k,
+          px: at.x,
+          py: at.y,
+          screenHeading: Math.atan2(at.y - ahead.y, ahead.x - at.x),
         };
       });
     };
 
     const draw = (now: number) => {
       frame = requestAnimationFrame(draw);
-      const { view, size } = state;
+      const { view, size, base } = state;
       const current = simulation.frames.current;
 
       let target = state.target;
@@ -182,13 +214,21 @@ export function FleetMap({
         setLevel(nextLevel);
       }
 
-      const placed = place(now);
+      if (base) {
+        const left = state.targetPitch - state.pitch;
+        state.pitch =
+          reducedMotion.matches || Math.abs(left) < 0.1 ? state.targetPitch : state.pitch + left * 0.12;
+        base.follow(view, state.pitch);
+      }
+      const project = base
+        ? base.project
+        : (p: Point) => ({
+            x: (p.x - view.x) * view.k + size.w / 2,
+            y: size.h / 2 - (p.y - view.y) * view.k,
+          });
+      const placed = placeVehicles(now, project);
       state.placed = placed;
       const positions = new Map(placed.map((v) => [v.id, v]));
-      const project = (p: Point) => ({
-        x: (p.x - view.x) * view.k + size.w / 2,
-        y: size.h / 2 - (p.y - view.y) * view.k,
-      });
       const pulse = reducedMotion.matches ? 0.4 : (now % 1600) / 1600;
 
       const alerts = new Map<string, "warning" | "critical">();
@@ -200,48 +240,55 @@ export function FleetMap({
         }
 
       const dpr = canvas.width / Math.max(1, size.w);
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.fillStyle = COLOR.ground;
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      const k = view.k * dpr;
-      ctx.setTransform(
-        k,
-        0,
-        0,
-        -k,
-        (size.w / 2) * dpr - view.x * k,
-        (size.h / 2) * dpr + view.y * k,
-      );
-      drawWater(ctx);
-      drawHexes(
-        ctx,
-        nextLevel,
-        view.k,
-        { alerts, patched: state.patched, hovered: state.hovered },
-        Math.sin(pulse * Math.PI),
-      );
+      const marks = { alerts, patched: state.patched, hovered: state.hovered };
       const zones = [...(current?.geofences ?? []), ...(state.draftZone ? [state.draftZone] : [])];
       const hasPriority = (id: string) =>
         current?.corridors.some((c) => c.id === id && c.priority) ?? false;
-      if (nextLevel !== "metro") drawZones(ctx, zones, view.k);
-      drawPriorityCorridors(ctx, hasPriority, view.k);
-      drawRoads(ctx, view.k);
-      drawSignals(
-        ctx,
-        view.k,
-        current?.timeS ?? 0,
-        signalPriority(getNetwork(), hasPriority),
-      );
+      const priority = signalPriority(getNetwork(), hasPriority);
+      const timeS = current?.timeS ?? 0;
 
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      if (base) {
+        base.showLevel(nextLevel);
+        base.setMarks(nextLevel, marks);
+        base.setZones(nextLevel === "metro" ? [] : zones);
+        base.setPriorityCorridors(hasPriority);
+        base.render();
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        drawSignalDots(ctx, view.k, project, timeS, priority);
+      } else {
+        ctx.fillStyle = COLOR.ground;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        const k = view.k * dpr;
+        ctx.setTransform(
+          k,
+          0,
+          0,
+          -k,
+          (size.w / 2) * dpr - view.x * k,
+          (size.h / 2) * dpr + view.y * k,
+        );
+        drawWater(ctx);
+        drawHexes(ctx, nextLevel, view.k, marks, Math.sin(pulse * Math.PI));
+        if (nextLevel !== "metro") drawZones(ctx, zones, view.k);
+        drawPriorityCorridors(ctx, hasPriority, view.k);
+        drawRoads(ctx, view.k);
+        drawSignals(ctx, view.k, timeS, priority);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
       if (current) {
         if (nextLevel !== "metro") {
           drawLinks(ctx, current.links, positions, project, reducedMotion.matches ? 0 : now);
+          drawRoadIncidents(ctx, state.traffic, project, view.k);
           drawHazards(ctx, current.hazards, project, HAZARD_LABEL, view.k);
+          drawRoadIncidents(ctx, current.roadIncidents, project, view.k);
           drawZoneLabels(ctx, zones, project, view.k);
         }
         drawVehicles(ctx, placed, state.selectedId, view.k, pulse);
       }
+      const you = userPoint();
+      if (you) drawUser(ctx, project(you), getPlace().fix!.accuracyM * view.k, pulse);
     };
     frame = requestAnimationFrame(draw);
     return () => {
@@ -249,6 +296,32 @@ export function FleetMap({
       resize.disconnect();
     };
   }, []);
+
+  // Streets and buildings load on demand. Until then, and without WebGL, the canvas draws the roads.
+  useEffect(() => {
+    if (!place) return;
+    const state = live.current;
+    let cancelled = false;
+    let base: Basemap | undefined;
+    void import("./basemap")
+      .then(({ createBasemap }) => {
+        if (cancelled) return;
+        const created = createBasemap(basemapRef.current!, () => {
+          state.base = created;
+          setStreets("ready");
+        });
+        base = created;
+      })
+      .catch((error: unknown) => {
+        console.warn("The 3D map could not start", error);
+        setStreets("failed");
+      });
+    return () => {
+      cancelled = true;
+      state.base = null;
+      base?.destroy();
+    };
+  }, [place]);
 
   useEffect(() => {
     if (minimal) return;
@@ -259,10 +332,15 @@ export function FleetMap({
       const r = canvas.getBoundingClientRect();
       return { x: e.clientX - r.left, y: e.clientY - r.top };
     };
-    const world = (p: Point): Point => ({
-      x: (p.x - state.size.w / 2) / state.view.k + state.view.x,
-      y: (state.size.h / 2 - p.y) / state.view.k + state.view.y,
-    });
+    const world = (p: Point): Point => {
+      state.base?.follow(state.view, state.pitch);
+      return (
+        state.base?.unproject(p) ?? {
+          x: (p.x - state.size.w / 2) / state.view.k + state.view.x,
+          y: (state.size.h / 2 - p.y) / state.view.k + state.view.y,
+        }
+      );
+    };
     const nearest = (p: Point) => {
       let best: Placed | null = null;
       let distance = 16;
@@ -293,8 +371,11 @@ export function FleetMap({
         if (!drag.moved && Math.hypot(dx, dy) < 4) return;
         if (!drag.moved) stopFollowing();
         drag = { x: e.clientX, y: e.clientY, moved: true };
-        state.view.x -= dx / state.view.k;
-        state.view.y += dy / state.view.k;
+        // The ground under the pointer stays under it, tilted or not.
+        const to = world(p);
+        const from = world({ x: p.x - dx, y: p.y - dy });
+        state.view.x += from.x - to.x;
+        state.view.y += from.y - to.y;
         state.hovered = null;
         setHover(null);
         return;
@@ -385,6 +466,17 @@ export function FleetMap({
     view.x += dx / view.k;
     view.y += dy / view.k;
   };
+  const toggleTilt = () => {
+    live.current.targetPitch = tilted ? 0 : PITCH_3D;
+    setTilted(!tilted);
+  };
+  const showUser = () => {
+    const user = userPoint();
+    if (!user) return;
+    live.current.follow = false;
+    setFollowing(false);
+    live.current.target = { ...user, k: Math.max(USER_K, live.current.view.k) };
+  };
   const onKeyDown = (e: React.KeyboardEvent) => {
     const step = 60;
     const keys: Record<string, () => void> = {
@@ -404,6 +496,7 @@ export function FleetMap({
 
   return (
     <div ref={hostRef} className={cn("relative min-h-0 overflow-hidden bg-[#0b1013]", className)}>
+      {place && <div ref={basemapRef} aria-hidden className="!absolute inset-0" />}
       <canvas
         ref={canvasRef}
         className={cn(
@@ -411,7 +504,7 @@ export function FleetMap({
           minimal ? "pointer-events-none" : "touch-none",
         )}
         role="img"
-        aria-label="Live city map with H3 fleet clusters, vehicles, V2X links and road hazards. Arrow keys pan, plus and minus zoom."
+        aria-label="Live city map with H3 fleet clusters, vehicles, V2X links, road hazards and traffic incidents. Arrow keys pan, plus and minus zoom."
         tabIndex={minimal ? -1 : 0}
         onKeyDown={minimal ? undefined : onKeyDown}
       />
@@ -438,7 +531,22 @@ export function FleetMap({
               <MapButton label="Zoom out" onClick={() => zoomTo(live.current.view.k / 1.6)}>
                 <Minus />
               </MapButton>
+              {place && (
+                <MapButton label="Show my location" onClick={showUser}>
+                  <LocateFixed />
+                </MapButton>
+              )}
             </div>
+            {streets === "ready" && (
+              <button
+                type="button"
+                aria-pressed={tilted}
+                onClick={toggleTilt}
+                className="flex items-center gap-1.5 border bg-card px-2.5 py-1.5 text-xs text-muted-foreground hover:text-foreground aria-pressed:bg-secondary aria-pressed:text-foreground"
+              >
+                <Box className="size-3.5" /> 3D
+              </button>
+            )}
             {selectedId && !following && (
               <button
                 type="button"
@@ -448,12 +556,69 @@ export function FleetMap({
                 <Crosshair className="size-3.5" /> Follow {selectedId}
               </button>
             )}
+            <LocationStatus />
           </div>
-          <MapLegend level={level} />
+          <MapLegend level={level} trafficSource={traffic.source} />
           {hover && <HexTooltip hover={hover} />}
         </>
       )}
+      {place && <Attribution tomtom={traffic.source === "tomtom"} />}
     </div>
+  );
+}
+
+const LOCATION_TEXT = {
+  locating: "Finding your location…",
+  loading: "Loading the roads around you. The first visit can take a minute.",
+  denied: "Location is blocked, so this is the demo city. Allow it in your browser's site settings.",
+  unavailable: "Your location could not be found, so this is the demo city.",
+  failed: "The roads around you could not be loaded.",
+  sparse: "There are too few roads around you, so this is the demo city.",
+} as const;
+
+function LocationStatus() {
+  const status = usePlace((s) => s.status);
+  const left = usePlace(hasLeftArea);
+  if (status === "live" && !left) return null;
+  const busy = status === "locating" || status === "loading";
+  return (
+    <div className="flex max-w-96 items-center gap-2 border bg-card px-2.5 py-1.5 text-xs text-muted-foreground">
+      <p role="status">{status === "live" ? "You have left this area." : LOCATION_TEXT[status]}</p>
+      {!busy && (
+        <button
+          type="button"
+          onClick={retryLocation}
+          className="shrink-0 font-medium text-foreground hover:underline"
+        >
+          {status === "live" ? "Move here" : "Try again"}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function Attribution({ tomtom }: { tomtom: boolean }) {
+  const link = "hover:text-foreground hover:underline";
+  return (
+    <p className="absolute right-0 bottom-0 bg-card/80 px-1.5 py-0.5 text-[10px] text-muted-foreground">
+      <a className={link} href="https://openfreemap.org" target="_blank" rel="noreferrer">
+        OpenFreeMap
+      </a>{" "}
+      <a className={link} href="https://www.openmaptiles.org" target="_blank" rel="noreferrer">
+        © OpenMapTiles
+      </a>{" "}
+      <a className={link} href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">
+        © OpenStreetMap contributors
+      </a>
+      {tomtom && (
+        <>
+          {" "}
+          <a className={link} href="https://www.tomtom.com" target="_blank" rel="noreferrer">
+            Traffic © TomTom
+          </a>
+        </>
+      )}
+    </p>
   );
 }
 
@@ -504,7 +669,13 @@ function HexTooltip({ hover }: { hover: Hover }) {
   );
 }
 
-function MapLegend({ level }: { level: ClusterLevel }) {
+function MapLegend({
+  level,
+  trafficSource,
+}: {
+  level: ClusterLevel;
+  trafficSource: "tomtom" | "simulated";
+}) {
   return (
     <div className="absolute bottom-3 left-3 hidden flex-wrap items-center gap-x-4 gap-y-1 border bg-card px-3 py-1.5 text-[11px] text-muted-foreground sm:flex">
       <span className="flex items-center gap-1.5">
@@ -523,6 +694,10 @@ function MapLegend({ level }: { level: ClusterLevel }) {
           <LegendLine color={COLOR.critical} label="Quarantined" dashed />
           <LegendLine color={ZONE_COLOR.speed_limit} label="Speed zone" dashed />
           <LegendLine color={ZONE_COLOR.low_emission} label="Low emission zone" dashed />
+          <span className="flex items-center gap-1.5">
+            <span aria-hidden className="size-2 rotate-45 border" style={{ borderColor: COLOR.warning }} />
+            {trafficSource === "tomtom" ? "Live traffic incident" : "Traffic incident (simulated)"}
+          </span>
         </>
       )}
     </div>

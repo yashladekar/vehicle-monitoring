@@ -1,21 +1,23 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useQueries } from "@tanstack/react-query";
 import { cn } from "@vehicle-monitoring/ui/lib/utils";
 import {
+  coverageMetros,
   FLEET_TOTAL,
   H3_RES,
   HERO_COUNT,
-  HOME_METRO,
+  homeDistrict,
   type Point,
   pointToCell,
 } from "@vehicle-monitoring/voc-core";
 import dynamic from "next/dynamic";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { DriverApp } from "@/components/driver/driver-app";
 import { FleetMap } from "@/components/map/fleet-map";
 import { formatBytes, formatCount } from "@/lib/format";
+import { startLocating, stopLocating, usePlace } from "@/simulation/place";
 import { useSim } from "@/simulation/store";
 import { useTRPC } from "@/utils/trpc";
 
@@ -36,8 +38,14 @@ const VocProvider = dynamic(() => import("./voc-provider").then((m) => m.VocProv
 });
 
 export function VocApp() {
+  const place = usePlace((s) => s.place);
+  useEffect(() => {
+    startLocating();
+    return stopLocating;
+  }, []);
   return (
-    <VocProvider>
+    // A new place is a new city: the worker, saved history and every panel start over with it.
+    <VocProvider key={place?.id ?? "demo"} place={place}>
       <Shell />
     </VocProvider>
   );
@@ -85,20 +93,23 @@ function FleetCommand() {
       setDraft((d) => d && { ...d, center: pointToCell(point, H3_RES.street) }),
     [],
   );
-  const { data } = useQuery({
-    ...trpc.fleet.getClusters.queryOptions({
-      demoSessionId,
-      resolution: H3_RES.district,
-      parent: HOME_METRO,
-    }),
-    meta: { silent: true },
-    retry: 1,
+  const saved = useQueries({
+    queries: coverageMetros().map((parent) => ({
+      ...trpc.fleet.getClusters.queryOptions({
+        demoSessionId,
+        resolution: H3_RES.district,
+        parent,
+        home: homeDistrict(),
+      }),
+      meta: { silent: true },
+      retry: 1,
+    })),
   });
   // A rollout that ran without the backend still shows on the map.
   const completed = useSim((s) =>
     s.snapshot?.rollout?.stage === "complete" ? s.snapshot.rollout.district : null,
   );
-  const patched = (data ?? []).filter((c) => c.patchedVersion).map((c) => c.cell);
+  const patched = saved.flatMap((q) => q.data ?? []).filter((c) => c.patchedVersion).map((c) => c.cell);
   if (completed) patched.push(completed);
 
   return (

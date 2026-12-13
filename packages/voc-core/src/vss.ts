@@ -17,6 +17,9 @@ export const vssSignalsSchema = z
     "Vehicle.Powertrain.Battery.Temperature": z.number(),
     "Vehicle.Powertrain.Battery.StateOfCharge": z.number(),
     "Vehicle.Powertrain.Transmission.SelectedGear": gearSchema,
+    "Vehicle.Acceleration.Longitudinal": z.number(),
+    "Vehicle.Acceleration.Lateral": z.number(),
+    "Vehicle.Chassis.Accelerator.PedalPosition": z.number(),
     "Vehicle.Chassis.SteeringWheel.Angle": z.number(),
     "Vehicle.Chassis.Brake.PedalPosition": z.number(),
     "Vehicle.Chassis.Brake.PadWear": z.number(),
@@ -24,6 +27,9 @@ export const vssSignalsSchema = z
     "Vehicle.Chassis.Axle.Row1.Wheel.Right.Speed": z.number(),
     "Vehicle.Chassis.Axle.Row2.Wheel.Left.Speed": z.number(),
     "Vehicle.Chassis.Axle.Row2.Wheel.Right.Speed": z.number(),
+    "Vehicle.Chassis.Axle.Row1.Wheel.Left.Tire.Pressure": z.number(),
+    "Vehicle.Powertrain.ElectricMotor.Temperature": z.number(),
+    "Vehicle.Acceleration.Vertical": z.number(),
     "Vehicle.ADAS.ABS.IsEnabled": z.boolean(),
   })
   .partial();
@@ -39,6 +45,9 @@ export const VSS_UNITS: Record<VssPath, string> = {
   "Vehicle.Powertrain.Battery.Temperature": "°C",
   "Vehicle.Powertrain.Battery.StateOfCharge": "%",
   "Vehicle.Powertrain.Transmission.SelectedGear": "",
+  "Vehicle.Acceleration.Longitudinal": "m/s²",
+  "Vehicle.Acceleration.Lateral": "m/s²",
+  "Vehicle.Chassis.Accelerator.PedalPosition": "%",
   "Vehicle.Chassis.SteeringWheel.Angle": "°",
   "Vehicle.Chassis.Brake.PedalPosition": "%",
   "Vehicle.Chassis.Brake.PadWear": "%",
@@ -46,8 +55,14 @@ export const VSS_UNITS: Record<VssPath, string> = {
   "Vehicle.Chassis.Axle.Row1.Wheel.Right.Speed": "km/h",
   "Vehicle.Chassis.Axle.Row2.Wheel.Left.Speed": "km/h",
   "Vehicle.Chassis.Axle.Row2.Wheel.Right.Speed": "km/h",
+  "Vehicle.Chassis.Axle.Row1.Wheel.Left.Tire.Pressure": "kPa",
+  "Vehicle.Powertrain.ElectricMotor.Temperature": "°C",
+  "Vehicle.Acceleration.Vertical": "m/s²",
   "Vehicle.ADAS.ABS.IsEnabled": "",
 };
+
+/** m/s² in one g. */
+export const STANDARD_G = 9.80665;
 
 const WHEEL_PATHS = [
   "Vehicle.Chassis.Axle.Row1.Wheel.Left.Speed",
@@ -79,6 +94,12 @@ export function normalizeToVss(decoded: DecodedFrame, powertrain: Powertrain): V
     out["Vehicle.Powertrain.Battery.StateOfCharge"] = decoded.socPct;
   }
   if (decoded.gear) out["Vehicle.Powertrain.Transmission.SelectedGear"] = decoded.gear;
+  if (decoded.acceleratorPct !== undefined)
+    out["Vehicle.Chassis.Accelerator.PedalPosition"] = decoded.acceleratorPct;
+  if (decoded.longitudinalG !== undefined && decoded.lateralG !== undefined) {
+    out["Vehicle.Acceleration.Longitudinal"] = decoded.longitudinalG * STANDARD_G;
+    out["Vehicle.Acceleration.Lateral"] = decoded.lateralG * STANDARD_G;
+  }
   if (decoded.steeringDeg !== undefined)
     out["Vehicle.Chassis.SteeringWheel.Angle"] = decoded.steeringDeg;
   if (decoded.brakePct !== undefined) {

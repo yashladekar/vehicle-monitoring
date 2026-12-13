@@ -9,12 +9,14 @@ import {
   checkFlashPreconditions,
   districtFleet,
   DRIVER_VEHICLE_ID,
+  DTC_CATALOG,
   type DtcCode,
   dtcCodeSchema,
   evaluateCanary,
   type Geofence,
   getHeroVehicle,
   H3_RES,
+  homeDistrict,
   missingApprovals,
   OTA_TARGET_VERSION,
   pointToCell,
@@ -22,10 +24,11 @@ import {
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
-import type { ScenarioId, SimMessage } from "@/simulation/protocol";
+import type { Place, ScenarioId, SimMessage } from "@/simulation/protocol";
 import { simulation } from "@/simulation/store";
 import { useTRPC, useTRPCClient } from "@/utils/trpc";
 
+import { createLiveLink, type LiveLinkStatus } from "./live-link";
 import { createSocLink } from "./soc-link";
 
 export type Persona = "fleet" | "driver";
@@ -64,6 +67,9 @@ type VocContextValue = {
   addZone: (zone: Geofence) => Promise<void>;
   removeZone: (id: string) => Promise<void>;
   api: ApiStatus;
+  /** Whether this page is collecting readings posted by real cars. */
+  liveLink: LiveLinkStatus;
+  setLiveLink: (enabled: boolean) => void;
   runScenario: (id: ScenarioId) => void;
   /** Resolves to whether a rollout started. */
   deployCanary: (vehicleId: string) => Promise<boolean>;
@@ -89,12 +95,14 @@ export function useVoc() {
 
 const SESSION_KEY = "voc-demo-session";
 
-function loadDemoSession() {
+/** Each place keeps its own history, so faults saved in one city never appear in another. */
+function loadDemoSession(place: Place | null) {
+  const key = place ? `${SESSION_KEY}:${place.id}` : SESSION_KEY;
   try {
-    const stored = localStorage.getItem(SESSION_KEY);
+    const stored = localStorage.getItem(key);
     if (stored) return stored;
     const id = crypto.randomUUID();
-    localStorage.setItem(SESSION_KEY, id);
+    localStorage.setItem(key, id);
     return id;
   } catch {
     // Storage can be blocked; the demo then simply forgets its history on reload.
@@ -109,14 +117,15 @@ const isRejection = (error: unknown): error is TRPCClientError<never> =>
   (error.data as unknown as { httpStatus: number }).httpStatus < 500;
 
 /** Rendered only in the browser, because it owns the worker and the stored demo session. */
-export function VocProvider({ children }: { children: React.ReactNode }) {
+export function VocProvider({ place, children }: { place: Place | null; children: React.ReactNode }) {
   const trpc = useTRPC();
   const client = useTRPCClient();
   const queryClient = useQueryClient();
-  const [demoSessionId] = useState(loadDemoSession);
+  const [demoSessionId] = useState(() => loadDemoSession(place));
   const [persona, setPersonaState] = useState<Persona>("fleet");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [api, setApi] = useState<ApiStatus>("connecting");
+  const [liveLink, setLiveLink] = useState<LiveLinkStatus>("off");
   const [deploying, setDeploying] = useState(false);
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [panel, setPanel] = useState<Panel>("faults");
@@ -175,6 +184,12 @@ export function VocProvider({ children }: { children: React.ReactNode }) {
               : `Rogue node on ${vehicleId} evicted by the security team`,
           );
       },
+    });
+
+    const live = createLiveLink({
+      pull: () => client.vehicle.live.query({ demoSessionId }),
+      send: (command) => simulation.send(command),
+      onStatus: setLiveLink,
     });
 
     const loadGovernance = async () => {
@@ -247,10 +262,62 @@ export function VocProvider({ children }: { children: React.ReactNode }) {
       }
     };
 
+    const bookService = async (input: {
+      vehicleId: string;
+      dtc: DtcCode;
+      garageId: string;
+      slot: string;
+    }) => {
+      const incident = simulation.openIncident(input.vehicleId, input.dtc);
+      if (incident) await pendingReports.get(incident.id);
+      const order = await save(
+        client.service.bookOrder.mutate({ demoSessionId, incidentId: incident?.id, ...input }),
+      );
+      setBookings((list) => [
+        ...list,
+        {
+          id: order.id,
+          vehicleId: order.vehicleId,
+          dtc: input.dtc,
+          garageName: order.garageName,
+          partName: order.partName,
+          sku: order.sku,
+          slot: new Date(order.slot),
+          quoteUsd: order.quoteUsd,
+        },
+      ]);
+      if (incident) simulation.updateIncident(incident.id, "scheduled");
+      simulation.send({ type: "service_booked", vehicleId: input.vehicleId, dtc: input.dtc });
+      refresh();
+    };
+
+    /** Books the closest garage that has the part, without waiting for anyone to ask. */
+    const openTicket = async ({ vehicleId, dtc }: { vehicleId: string; dtc: DtcCode }) => {
+      const car = simulation.getState().snapshot?.vehicles.find((v) => v.id === vehicleId);
+      const position = { x: Math.round(car?.x ?? 0), y: Math.round(car?.y ?? 0) };
+      try {
+        const { garages } = await save(
+          client.service.findGarages.query({ demoSessionId, vehicleId, dtc, position }),
+        );
+        const garage = garages.find((g) => g.stock > 0 && g.slots.length > 0);
+        if (!garage) throw new Error("No garage has the part");
+        await bookService({ vehicleId, dtc, garageId: garage.id, slot: garage.slots[0]! });
+        toast.info(`Service ticket opened for ${vehicleId}`, {
+          description: `${garage.name}, ${DTC_CATALOG[dtc].title.toLowerCase()}.`,
+        });
+      } catch (error) {
+        console.warn("The service ticket was not opened", error);
+        toast.warning(`${vehicleId} needs a garage`, {
+          description: "The visit could not be booked automatically. Book it from the vehicle.",
+        });
+      }
+    };
+
     const onMessage = (message: SimMessage) => {
       switch (message.type) {
         case "snapshot":
           void reportToSoc(message.snapshot);
+          void live.poll();
           break;
         case "incident": {
           const { id, vehicleId, dtc, cell, speedKph, busLoadPct } = message.incident;
@@ -286,6 +353,9 @@ export function VocProvider({ children }: { children: React.ReactNode }) {
           void saveQuietly(
             client.fleet.reportHazard.mutate({ demoSessionId, hazard: message.hazard }),
           );
+          break;
+        case "service_ticket":
+          void openTicket(message);
           break;
         case "canary_reported":
           void finishCanary(message);
@@ -356,6 +426,7 @@ export function VocProvider({ children }: { children: React.ReactNode }) {
       onMessage,
       restore,
       approve,
+      setLiveLink: live.setEnabled,
 
       approveAsDemo: async () => {
         for (const role of missingApprovals(signed.map((a) => a.role)))
@@ -422,6 +493,7 @@ export function VocProvider({ children }: { children: React.ReactNode }) {
               demoSessionId,
               vehicleId,
               district,
+              home: homeDistrict(),
               motion,
               socPct: vehicle.socPct,
               incidentId: incident?.id,
@@ -461,34 +533,7 @@ export function VocProvider({ children }: { children: React.ReactNode }) {
         }
       },
 
-      bookService: async (input: {
-        vehicleId: string;
-        dtc: DtcCode;
-        garageId: string;
-        slot: string;
-      }) => {
-        const incident = simulation.openIncident(input.vehicleId, input.dtc);
-        if (incident) await pendingReports.get(incident.id);
-        const order = await save(
-          client.service.bookOrder.mutate({ demoSessionId, incidentId: incident?.id, ...input }),
-        );
-        setBookings((list) => [
-          ...list,
-          {
-            id: order.id,
-            vehicleId: order.vehicleId,
-            dtc: input.dtc,
-            garageName: order.garageName,
-            partName: order.partName,
-            sku: order.sku,
-            slot: new Date(order.slot),
-            quoteUsd: order.quoteUsd,
-          },
-        ]);
-        if (incident) simulation.updateIncident(incident.id, "scheduled");
-        simulation.send({ type: "service_booked", vehicleId: input.vehicleId, dtc: input.dtc });
-        refresh();
-      },
+      bookService,
 
       completeService: async (booking: Booking) => {
         try {
@@ -530,7 +575,7 @@ export function VocProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const unsubscribe = simulation.onMessage(actions.onMessage);
-    const stop = simulation.start();
+    const stop = simulation.start(place);
     let cancelled = false;
     void (async () => {
       for (let attempt = 1; attempt <= 3 && !cancelled; attempt++) {
@@ -547,7 +592,7 @@ export function VocProvider({ children }: { children: React.ReactNode }) {
       unsubscribe();
       stop();
     };
-  }, [actions]);
+  }, [actions, place]);
 
   return (
     <VocContext.Provider
@@ -567,6 +612,8 @@ export function VocProvider({ children }: { children: React.ReactNode }) {
         addZone: actions.addZone,
         removeZone: actions.removeZone,
         api,
+        liveLink,
+        setLiveLink: actions.setLiveLink,
         runScenario: actions.runScenario,
         deployCanary: actions.deployCanary,
         deploying,

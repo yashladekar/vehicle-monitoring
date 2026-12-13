@@ -10,6 +10,8 @@ export type TwinProps = {
   /** Draws life-remaining rings on the wheels when provided. */
   wear?: Wear;
   compact?: boolean;
+  /** Latest sensor values: the body leans and the front wheels turn with them. */
+  motion?: () => { steeringDeg: number; longitudinalG: number; lateralG: number } | null;
 };
 
 export const PART_LABELS: Record<TwinPart, string> = {
@@ -18,6 +20,8 @@ export const PART_LABELS: Record<TwinPart, string> = {
   hv_battery: "High-voltage battery",
   cooling_valve: "Cooling valve",
   esc_brakes: "ESC and brakes",
+  front_left_tyre: "Front left tyre",
+  airbag_module: "Airbag module",
   front_radar: "Front radar",
 };
 

@@ -16,7 +16,10 @@ type Strip = {
   unit: string;
   read: (s: WaveSample) => number | null;
   /** Fixed floor for the scale, so a steady signal does not look like noise. */
-  range: [number, number];
+  range?: [number, number];
+  /** For signals whose detail a fixed scale would flatten: fits the data, at least this wide. */
+  span?: number;
+  digits?: number;
   limit?: number;
 };
 
@@ -27,7 +30,51 @@ const STRIPS: Strip[] = [
     id: "0x0C0",
     unit: "rpm",
     read: (s) => s.rpm,
-    range: [0, 8000],
+    span: 900,
+  },
+  {
+    key: "accelerator",
+    title: "Accelerator pedal",
+    id: "0x0C0",
+    unit: "%",
+    read: (s) => s.acceleratorPct,
+    range: [0, 40],
+  },
+  {
+    key: "brake",
+    title: "Brake pressure",
+    id: "0x1C0",
+    unit: "bar",
+    read: (s) => s.brakeBar,
+    range: [0, 30],
+    digits: 1,
+  },
+  {
+    key: "longitudinal",
+    title: "Forward acceleration",
+    id: "0x1B0",
+    unit: "g",
+    read: (s) => s.longitudinalG,
+    range: [-0.25, 0.25],
+    digits: 2,
+  },
+  {
+    key: "lateral",
+    title: "Sideways acceleration",
+    id: "0x1B0",
+    unit: "g",
+    read: (s) => s.lateralG,
+    range: [-0.15, 0.15],
+    digits: 2,
+  },
+  {
+    key: "vertical",
+    title: "Suspension shock",
+    id: "wheel sensor",
+    unit: "g",
+    read: (s) => s.verticalG,
+    range: [-0.5, 0.5],
+    digits: 2,
   },
   {
     key: "steering",
@@ -35,7 +82,7 @@ const STRIPS: Strip[] = [
     id: "0x0D0",
     unit: "°",
     read: (s) => s.steeringDeg,
-    range: [-60, 60],
+    range: [-20, 20],
   },
   {
     key: "wheel",
@@ -56,10 +103,15 @@ const STRIPS: Strip[] = [
   },
 ];
 
-const format = (v: number | null, unit: string) =>
-  v === null ? "0xFFFF" : `${(Math.round(v) || 0).toLocaleString("en-US")}${unit === "°" ? "°" : ` ${unit}`}`;
+const format = (v: number | null, unit: string, digits = 0) => {
+  if (v === null) return "0xFFFF";
+  // Adding zero turns a rounded -0 into 0.
+  const rounded = Number(v.toFixed(digits)) + 0;
+  const text = rounded.toLocaleString("en-US", { minimumFractionDigits: digits });
+  return unit === "°" ? `${text}°` : `${text} ${unit}`;
+};
 
-/** Four stacked strips on one shared time axis, with a crosshair that reads all of them. */
+/** Stacked strips on one shared time axis, with a crosshair that reads all of them. */
 export function WavePanel({ wave }: { wave: WaveSample[] }) {
   // Seconds before the newest sample, so the crosshair holds still while data scrolls.
   const [cursor, setCursor] = useState<number | null>(null);
@@ -106,12 +158,16 @@ function WaveStrip({
   cursor: number | null;
   picked: WaveSample | undefined;
 }) {
-  let [lo, hi] = strip.range;
+  let [lo, hi] = strip.range ?? [Infinity, -Infinity];
   for (const s of wave) {
     const v = strip.read(s);
     if (v === null) continue;
     lo = Math.min(lo, v);
     hi = Math.max(hi, v);
+  }
+  if (strip.span !== undefined && lo <= hi) {
+    const pad = Math.max(0, strip.span - (hi - lo)) / 2;
+    [lo, hi] = [Math.max(0, lo - pad), hi + pad];
   }
   const x = (t: number) => W - ((end - t) / WINDOW_S) * W;
   const y = (v: number) => H - 2 - ((v - lo) / (hi - lo || 1)) * (H - 4);
@@ -136,9 +192,14 @@ function WaveStrip({
       <div className="flex items-baseline justify-between text-xs">
         <span>
           {strip.title} <span className="font-mono text-[11px] text-muted-foreground">{strip.id}</span>
+          {strip.span !== undefined && lo <= hi && (
+            <span className="ml-2 text-[11px] text-muted-foreground tabular-nums">
+              scale {Math.round(lo).toLocaleString("en-US")} to {Math.round(hi).toLocaleString("en-US")}
+            </span>
+          )}
         </span>
         <span className={`font-semibold tabular-nums ${over || invalid ? "text-critical" : ""}`}>
-          {picked ? format(value, strip.unit) : "–"}
+          {picked ? format(value, strip.unit, strip.digits) : "–"}
         </span>
       </div>
       <svg

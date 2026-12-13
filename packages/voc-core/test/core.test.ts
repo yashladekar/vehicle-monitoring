@@ -16,6 +16,7 @@ import {
   describeUds,
   districtFleet,
   DRIVER_VEHICLE_ID,
+  DTC_CATALOG,
   DTC_CODES,
   encodeDtc,
   encodeFrame,
@@ -23,7 +24,9 @@ import {
   evaluateCanary,
   FLEET_TOTAL,
   fromLatLng,
+  GARAGES,
   GATEWAY_FLOOD_LOAD_PCT,
+  healthGrade,
   healthScore,
   HERO_COUNT,
   HERO_FLEET,
@@ -52,6 +55,10 @@ const signals: BusSignals = {
   gear: "D",
   ratio: 1,
   brakePct: 12,
+  brakeBar: 12.5,
+  acceleratorPct: 20,
+  longitudinalG: -0.21,
+  lateralG: 0.08,
   batteryTempC: 33,
   socPct: 71.5,
   coolantTempC: 44,
@@ -64,6 +71,11 @@ describe("CAN", () => {
     expect(decodeFrame(encodeFrame(CAN_ID.ECM_ENGINE, signals, 0, 3)).rpm).toBe(4210.5);
     expect(decodeFrame(encodeFrame(CAN_ID.ECM_TORQUE, signals, 0, 3)).torqueNm).toBe(-62.5);
     expect(decodeFrame(encodeFrame(CAN_ID.EPS_STEERING, signals, 0, 3)).steeringDeg).toBe(-14.3);
+    expect(decodeFrame(encodeFrame(CAN_ID.ESC_BRAKE, signals, 0, 3)).brakeBar).toBe(12.5);
+    expect(decodeFrame(encodeFrame(CAN_ID.ESC_YAW, signals, 0, 3))).toEqual({
+      longitudinalG: -0.21,
+      lateralG: 0.08,
+    });
     expect(decodeFrame(encodeFrame(CAN_ID.BMS_STATUS, signals, 0, 3))).toEqual({
       batteryTempC: 33,
       socPct: 71.5,
@@ -166,6 +178,7 @@ describe("health, OTA and service", () => {
     expect(
       healthScore({ wear: { ...wear, coolingValve: 0.92 }, dtcs: ["P0118"] }),
     ).toBeLessThan(65);
+    expect(healthGrade(healthScore({ wear, dtcs: ["B0001"] }))).toBe("Poor");
   });
 
   it("gates promotion on canary health", () => {
@@ -185,6 +198,11 @@ describe("health, OTA and service", () => {
 
   it("resolves VIN-exact parts and refuses parts that do not fit", () => {
     expect(resolvePart(DRIVER_VEHICLE_ID, "P0118")?.sku).toBe("17-114-E1-B");
+    for (const code of DTC_CODES)
+      if (DTC_CATALOG[code].remedy === "service" && DTC_CATALOG[code].powertrains.includes("EV")) {
+        const part = resolvePart(DRIVER_VEHICLE_ID, code)!;
+        expect(GARAGES.some((g) => g.stock[part.base]! > 0)).toBe(true);
+      }
     expect(resolvePart(HERO_FLEET.at(-4)!.id, "P0118")?.sku).toBe("17-114-E1-C");
     expect(resolvePart(DRIVER_VEHICLE_ID, "P0302")).toBeUndefined();
     expect(resolvePart(DRIVER_VEHICLE_ID, "U0100")).toBeUndefined();

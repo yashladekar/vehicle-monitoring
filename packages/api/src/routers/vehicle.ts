@@ -5,14 +5,15 @@ import {
   garageOrders,
   healthPassports,
   incidents,
+  liveTelemetry,
   otaRollouts,
 } from "@vehicle-monitoring/db/schema/voc";
-import { getHeroVehicle, healthScore, wearSchema } from "@vehicle-monitoring/voc-core";
+import { getHeroVehicle, healthScore, LIVE_STALE_MS, wearSchema } from "@vehicle-monitoring/voc-core";
 import { dtcCodeSchema } from "@vehicle-monitoring/voc-core/dtc";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, gt, sql } from "drizzle-orm";
 import { z } from "zod";
 
-import { requireVehicle, vehicleProcedure } from "../demo";
+import { demoProcedure, requireVehicle, vehicleProcedure } from "../demo";
 import { router } from "../index";
 
 export const vehicleRouter = router({
@@ -61,6 +62,23 @@ export const vehicleRouter = router({
       passport: passportRows[0] ?? null,
     };
   }),
+
+  /** Fresh readings from real cars. Ages come from the database clock, so no other clock matters. */
+  live: demoProcedure.query(({ ctx, input }) =>
+    ctx.db
+      .select({
+        vehicleId: liveTelemetry.vehicleId,
+        sample: liveTelemetry.sample,
+        ageMs: sql<number>`(extract(epoch from now() - ${liveTelemetry.receivedAt}) * 1000)::float8`,
+      })
+      .from(liveTelemetry)
+      .where(
+        and(
+          eq(liveTelemetry.demoSessionId, input.demoSessionId),
+          gt(liveTelemetry.receivedAt, sql`now() - ${`${LIVE_STALE_MS} milliseconds`}::interval`),
+        ),
+      ),
+  ),
 
   /** Issues a resale passport: score and history are computed here, not taken from the client. */
   issuePassport: vehicleProcedure

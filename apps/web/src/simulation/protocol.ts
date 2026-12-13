@@ -7,6 +7,9 @@ import type {
   Geofence,
   Hazard,
   IdsFinding,
+  LatLng,
+  LiveSample,
+  RoadIncident,
   Severity,
   TelemetryTier,
   UdsMessage,
@@ -14,7 +17,20 @@ import type {
   Wear,
 } from "@vehicle-monitoring/voc-core";
 
-export type ScenarioId = "can_spoof" | "cooling_drift" | "tunnel";
+import type { RoadNetwork, RoadPoint } from "./network";
+import type { DriveSignals } from "./trace";
+
+/** Where sensor detail comes from: replayed driving traces, or smooth formulas. */
+export type TelemetryMode = "trace" | "synthetic";
+
+export type ScenarioId =
+  | "can_spoof"
+  | "cooling_drift"
+  | "tunnel"
+  | "collision"
+  | "road_hazard"
+  | "breakdown"
+  | "red_light";
 
 /** Ordered checkpoints the Demo Director shows while a scenario runs. */
 export const SCENARIO_STEPS = {
@@ -33,11 +49,38 @@ export const SCENARIO_STEPS = {
     { id: "serviced", label: "Valve replaced, score recovers" },
   ],
   tunnel: [
-    { id: "approach", label: "Convoy approaches the river tunnel" },
+    { id: "approach", label: "Convoy approaches the dead zone" },
     { id: "offline", label: "Cloud link lost, logs buffer on board" },
     { id: "brake", label: "Lead car brakes hard for debris" },
     { id: "warned", label: "V2V stops the trailing cars safely" },
     { id: "synced", label: "Buffered logs sync at the exit" },
+  ],
+  collision: [
+    { id: "approach", label: "Car approaches the junction" },
+    { id: "impact", label: "Impact above 0.8 g, airbag fault B0001" },
+    { id: "ecall", label: "eCall sends position and crash data" },
+    { id: "warned", label: "V2V stops the trailing cars safely" },
+    { id: "rerouted", label: "Nearby traffic takes another road" },
+    { id: "cleared", label: "Scene cleared, road open again" },
+  ],
+  road_hazard: [
+    { id: "approach", label: "Car heads for a waterlogged stretch" },
+    { id: "strike", label: "Suspension shock and wheel slip detected" },
+    { id: "denm", label: "Hazard area shared over V2X (DENM)" },
+    { id: "warned", label: "Car behind is warned and slows down" },
+  ],
+  breakdown: [
+    { id: "failing", label: "Readings go wrong on the flyover" },
+    { id: "limp", label: "Fault stored, car limits its speed" },
+    { id: "ticket", label: "Service ticket opened automatically" },
+    { id: "parked", label: "Car leaves the flyover and stops" },
+    { id: "serviced", label: "Repair done, car drives again" },
+  ],
+  red_light: [
+    { id: "approach", label: "Car approaches a red light too fast" },
+    { id: "crossed", label: "Stop line crossed on red" },
+    { id: "warned", label: "Cars at the junction warned over V2V" },
+    { id: "recorded", label: "Black box recording saved" },
   ],
 } as const satisfies Record<ScenarioId, readonly { id: string; label: string }[]>;
 
@@ -54,6 +97,8 @@ export type VehicleState = {
   id: string;
   x: number;
   y: number;
+  /** Metres above the ground, on flyovers and bridges. */
+  z: number;
   heading: number;
   speedKph: number;
   gear: Gear;
@@ -63,8 +108,12 @@ export type VehicleState = {
   quarantined: boolean;
   inTunnel: boolean;
   cloudLink: boolean;
+  /** A real car is sending this vehicle's readings. */
+  live: boolean;
   bufferedRecords: number;
   parkRequested: boolean;
+  /** The airbags have gone off, so the car cannot drive until it is repaired. */
+  crashed: boolean;
   charging: { kw: number; limitKw: number } | null;
   batteryTempC: number;
   busLoadPct: number;
@@ -114,6 +163,25 @@ export type SecurityAlert = {
   blockedFrames: number;
 };
 
+/** Automatic emergency call after a collision. Simulated: nobody is contacted. */
+export type EcallState = {
+  vehicleId: string;
+  phase: "detected" | "sent" | "answered" | "dispatched" | "cleared";
+  timeS: number;
+  speedKph: number;
+  peakG: number;
+  lat: number;
+  lng: number;
+};
+
+export type RedLightViolation = {
+  id: string;
+  vehicleId: string;
+  speedKph: number;
+  road: string | null;
+  timeS: number;
+};
+
 export type BlackBoxSample = {
   t: number;
   x: number;
@@ -136,8 +204,8 @@ export type BlackBoxRecording = {
 
 export type V2xLink = {
   kind: "v2v" | "v2v_alert" | "v2v_quarantine" | "v2i";
-  from: { x: number; y: number };
-  to: { x: number; y: number };
+  from: RoadPoint;
+  to: RoadPoint;
   fromId: string;
   toId: string | null;
 };
@@ -145,7 +213,13 @@ export type V2xLink = {
 export type WaveSample = {
   t: number;
   rpm: number;
+  acceleratorPct: number;
+  brakeBar: number;
   steeringDeg: number;
+  longitudinalG: number;
+  lateralG: number;
+  /** Suspension movement on top of gravity. */
+  verticalG: number;
   wheelFl: number | null;
   busLoadPct: number;
 };
@@ -153,6 +227,8 @@ export type WaveSample = {
 /** High-resolution detail, produced only for the vehicle being watched. */
 export type VehicleDetail = {
   id: string;
+  telemetryMode: TelemetryMode;
+  drive: DriveSignals;
   vss: VssSignals;
   ecus: { id: EcuId; state: "ok" | "degraded" | "fault" }[];
   frames: CanFrame[];
@@ -184,6 +260,10 @@ export type Snapshot = {
   vehicles: VehicleState[];
   links: V2xLink[];
   hazards: Hazard[];
+  /** Accidents and breakdowns in the simulation right now. */
+  roadIncidents: RoadIncident[];
+  ecalls: EcallState[];
+  redLights: RedLightViolation[];
   detail: VehicleDetail | null;
   scenario: ScenarioState | null;
   rollout: RolloutState | null;
@@ -214,7 +294,8 @@ export type SimEventKind =
   | "v2g"
   | "ota"
   | "service"
-  | "security";
+  | "security"
+  | "ecall";
 
 export type SimEvent = {
   id: number;
@@ -224,7 +305,12 @@ export type SimEvent = {
   text: string;
 };
 
+/** A real location the simulation runs on. */
+export type Place = LatLng & { id: string; network: RoadNetwork };
+
 export type SimCommand =
+  /** Always first: decides which roads the engine is built on. Null is the demo city. */
+  | { type: "init"; place: Place | null }
   | { type: "watch"; vehicleId: string | null }
   | { type: "scenario"; scenario: ScenarioId }
   | { type: "inject"; vehicleId: string; dtc: DtcCode }
@@ -256,6 +342,9 @@ export type SimCommand =
   | { type: "attack"; vehicleId: string; kind: AttackKind }
   | { type: "isolate"; vehicleId: string }
   | { type: "evict_node"; vehicleId: string }
+  | { type: "telemetry_mode"; mode: TelemetryMode }
+  /** Readings from a real car, `ageMs` after the server received them. */
+  | { type: "live"; vehicleId: string; sample: LiveSample; ageMs: number }
   | { type: "speed"; factor: number }
   | { type: "reset" };
 
@@ -265,6 +354,8 @@ export type SimMessage =
   | { type: "incident"; incident: SimIncident }
   | { type: "incident_resolved"; vehicleId: string; dtc: DtcCode }
   | { type: "hazard"; hazard: Hazard }
+  /** A fault that needs a garage now. The page books the visit. */
+  | { type: "service_ticket"; vehicleId: string; dtc: DtcCode }
   | { type: "recording"; recording: BlackBoxRecording }
   | { type: "scenario_started"; scenario: ScenarioId; vehicleId: string }
   | {

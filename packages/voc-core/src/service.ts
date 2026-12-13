@@ -9,6 +9,9 @@ export const PART_FOR_DTC: Partial<Record<DtcCode, PartFamily>> = {
   P0171: { base: "13-621", name: "Mass air flow sensor", priceUsd: 128, laborMinutes: 30 },
   P0302: { base: "12-137", name: "Ignition coil, cylinder 2", priceUsd: 74, laborMinutes: 35 },
   C0035: { base: "34-526", name: "Wheel speed sensor, front left", priceUsd: 58, laborMinutes: 40 },
+  P0A7C: { base: "12-905", name: "Inverter coolant pump", priceUsd: 238, laborMinutes: 75 },
+  B0001: { base: "65-770", name: "Airbag and sensor set", priceUsd: 1180, laborMinutes: 210 },
+  C0750: { base: "36-122", name: "Tyre, front left", priceUsd: 142, laborMinutes: 25 },
 };
 
 export type ResolvedPart = PartFamily & { sku: string };
@@ -46,7 +49,7 @@ export const GARAGES: readonly Garage[] = [
     position: { x: -900, y: 2700 },
     rating: 4.8,
     laborRateUsd: 118,
-    stock: { "17-114": 3, "13-621": 0, "12-137": 4, "34-526": 2 },
+    stock: { "17-114": 3, "13-621": 0, "12-137": 4, "34-526": 2, "12-905": 2, "65-770": 1, "36-122": 8 },
   },
   {
     id: "g-riverside",
@@ -54,7 +57,7 @@ export const GARAGES: readonly Garage[] = [
     position: { x: 3900, y: -900 },
     rating: 4.6,
     laborRateUsd: 104,
-    stock: { "17-114": 1, "13-621": 5, "12-137": 2, "34-526": 0 },
+    stock: { "17-114": 1, "13-621": 5, "12-137": 2, "34-526": 0, "12-905": 0, "65-770": 0, "36-122": 6 },
   },
   {
     id: "g-westpark",
@@ -62,7 +65,7 @@ export const GARAGES: readonly Garage[] = [
     position: { x: -3800, y: -400 },
     rating: 4.9,
     laborRateUsd: 126,
-    stock: { "17-114": 6, "13-621": 1, "12-137": 0, "34-526": 3 },
+    stock: { "17-114": 6, "13-621": 1, "12-137": 0, "34-526": 3, "12-905": 3, "65-770": 2, "36-122": 4 },
   },
   {
     id: "g-sudtor",
@@ -70,7 +73,7 @@ export const GARAGES: readonly Garage[] = [
     position: { x: 600, y: -3600 },
     rating: 4.4,
     laborRateUsd: 92,
-    stock: { "17-114": 0, "13-621": 2, "12-137": 6, "34-526": 4 },
+    stock: { "17-114": 0, "13-621": 2, "12-137": 6, "34-526": 4, "12-905": 0, "65-770": 1, "36-122": 12 },
   },
 ];
 export const getGarage = (id: string) => GARAGES.find((g) => g.id === id);

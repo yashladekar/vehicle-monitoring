@@ -1,0 +1,1 @@
+ALTER TYPE "hazard_kind" ADD VALUE 'waterlogging';

@@ -5,6 +5,10 @@ A software-only connected-vehicle digital twin: a fleet operations console and a
 - **CAN spoof attack**: an unknown node floods `0x0C0`, the gateway quarantines the car (U0100), a moving OTA is refused with UDS NRC `0x22`, the release is signed off, and a canary rollout patches the zone once the car is in Park.
 - **Cooling valve drift**: P0118 drops the driver's health score; they reserve the VIN-matched part, book a garage and recover.
 - **Tunnel dead zone**: a platoon loses the cloud, brakes over V2V, buffers its telemetry and syncs it at the exit.
+- **Junction collision**: the driver's car crashes at a signalled junction (B0001) and places an automatic eCall. The cars behind stop on its V2V brake warning (EEBL), other traffic takes another road, and the scene is cleared after 45 seconds.
+- **Waterlogged road**: a car hits a hole under water. The shock and wheel slip show in its signals, the area is shared as a V2X hazard message (DENM), and the driver app warns the car behind.
+- **Flyover breakdown**: a tyre loses pressure, or on the next run the inverter overheats, on a raised road. The car limits its speed, leaves the flyover before it stops, and a garage visit is booked.
+- **Red light violation**: a car runs a red light. Every car is checked at every stop line, and violations are listed under Zones.
 
 Fleet Command also has:
 
@@ -13,6 +17,46 @@ Fleet Command also has:
 - **Upkeep**: parts due in the next 90 days. Each car's Forecast tab adds its own ranges and, for electric cars, battery cell balance.
 - **Releases**: two different people must sign a release before it can be deployed. The record can be exported.
 - **Terminal and Black box** (in the vehicle inspector): send UDS requests to the gateway, and replay the 30 seconds before and 10 seconds after a fault, intrusion or emergency stop.
+
+## Your own streets
+
+The app asks for your location and then runs the fleet on the real roads around you, with 3D buildings and bridges and a live "You" marker. The 3D button switches to a flat map. If you refuse, or there are too few roads nearby, it stays in the synthetic demo city.
+
+- Your exact position stays in the browser. The road query uses a point rounded to about 1 km, sent to a public [Overpass](https://overpass-api.de) server. Map tiles come from [OpenFreeMap](https://openfreemap.org), which sees which area you look at. Neither needs a key.
+- Overpass is free and can be slow, so the first visit to an area can take up to a minute. The browser then keeps its roads for 14 days.
+- Each area keeps its own saved history.
+- Cars slow for bends, stop at lights that go green, yellow, red, and climb ramps onto flyovers. Deck heights are estimated from the OpenStreetMap `layer` tag, at 6.5 m per level.
+- Where OpenStreetMap has fewer than eight mapped traffic lights, the busiest junctions get one too. The dead zone scenario marks a stretch of real road as having no coverage; that gap is simulated.
+- Location needs HTTPS or localhost.
+
+## Accidents and traffic reports
+
+Diamonds on the map are accidents, roadworks and similar. Triangles are hazards reported by the fleet, with the affected area drawn around them.
+
+- Without a key the traffic reports are **simulated**, and the map legend says so. They stay the same for an hour in each area.
+- For real ones, create a free [TomTom](https://developer.tomtom.com) key and set `TRAFFIC_API_KEY` in `apps/server/.env`. The key stays on the server. If TomTom fails, the app goes back to simulated reports.
+- TomTom receives a point rounded to about 1 km, never the exact position. Each area is asked for at most once every two minutes, and each server instance sends at most 20 requests a minute.
+- Traffic reports are shown on the map and in the driver app. They do not slow the simulated cars.
+- The eCall is part of the simulation. **No emergency service is ever contacted.**
+
+## Telemetry detail and real cars
+
+The inspector's Signals tab has two modes. **Trace** (the default) adds sensor noise, gear shifts and pedal work from three short drives. **Synthetic** shows the smooth physics. Neither changes how traffic moves.
+
+The drives in `apps/web/src/simulation/data/drive-traces.json` are **modelled, not recorded**. `apps/web/scripts/build-traces.mjs` builds them and explains how to add a real recording.
+
+An OBD-II bridge, such as an ESP32 or ELM327, can also drive one of the cars. Select a car, choose **Connect a real car**, start listening and copy the example request:
+
+```
+POST /api/telemetry/ingest
+{ "demoSessionId": "…", "vehicleId": "VOC-0001", "obd": { "0D": 42, "0C": 1850 }, "vss": { "Vehicle.Chassis.Brake.PedalPosition": 0 } }
+```
+
+- `obd` takes decoded mode 01 values for PIDs `05`, `0C`, `0D`, `11`, `5A` and `5B`. `vss` takes the paths in `packages/voc-core/src/vss.ts`. Anything else is ignored, and `vss` wins where both give a value.
+- Post about once a second. After 5 seconds of silence the car goes back to being simulated.
+- Only the newest reading is kept, in the `live_telemetry` table, and the page asks for it once a second while listening.
+- The real speed moves the car along the simulated roads. Its position is not sent or used, and it cannot be stopped from the app.
+- Anyone who has the session ID can send data to that page, so treat it like a password.
 
 ## Vehicle SOC
 
@@ -45,10 +89,14 @@ Resetting the demo does not erase SOC history.
 | --- | --- |
 | `packages/voc-core` | Shared domain rules: CAN frames, VSS paths, DTC catalog, UDS server and flash interlock, intrusion rules, geofences, wear forecasts, H3 fleet, V2X, OTA sign-off and service logic |
 | `apps/web/src/workers/simulation.worker.ts` | Runs the simulation in the browser; the engine is in `apps/web/src/simulation` |
+| `apps/web/src/simulation/{place,osm-network}.ts` | Follows the user's location and turns OpenStreetMap roads into a network the cars can drive on |
+| `apps/web/src/simulation/trace.ts` | Replays the modelled drives on top of the smooth signals |
 | `apps/web/src/components/{map,twin,voc,driver}` | H3 map, 3D X-ray twin, Fleet Command and Driver Companion |
 | `apps/soc` | The SOC app, served under `/soc` |
+| `apps/web/src/simulation/staging.ts` | Finds junctions, flyovers and open roads to run the scenarios on |
+| `packages/api/src/traffic.ts` | Real traffic incidents from TomTom |
 | `packages/api/src/routers` | tRPC `fleet`, `vehicle`, `ota`, `geofence`, `service`, `security` and `soc` procedures |
-| `packages/db/src/schema/voc.ts` | Incidents, rollouts, release sign-offs, geofences, garage orders, health passports and hazard zones |
+| `packages/db/src/schema/voc.ts` | Incidents, rollouts, release sign-offs, geofences, garage orders, health passports, hazard zones and the newest real-car readings |
 | `packages/db/src/schema/soc.ts` | SOC roles, alerts, response actions and the event log |
 
 `apps/web` and `apps/server` deploy to Vercel Serverless, so **never add simulation loops or raw WebSocket servers to `apps/server`**. The server only handles request-sized reads and writes.
@@ -58,7 +106,7 @@ Resetting the demo does not erase SOC history.
 - Black box recordings live in the browser's memory and are lost on reload. Security alerts are too in the vehicle app, but the SOC keeps its own copy.
 - Anyone who can open the vehicle app can send alerts to the SOC, up to 200 per demo session.
 - Release sign-off is modelled on UNECE R156 and is not a compliance tool. Approver names are typed in and not verified.
-- The fleet, street network, garages, prices and savings are simulated. 72 cars run full physics; the other 2.4 million are statistical.
+- The fleet, traffic, demo city, garages, prices and savings are simulated. 72 cars run full physics; the other 2.4 million are statistical.
 
 ## Stack
 

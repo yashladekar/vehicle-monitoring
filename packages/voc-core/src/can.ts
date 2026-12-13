@@ -117,6 +117,12 @@ export type BusSignals = {
   gear: Gear;
   ratio: number;
   brakePct: number;
+  /** Hydraulic pressure at the master cylinder. */
+  brakeBar: number;
+  acceleratorPct: number;
+  /** Acceleration in g: forwards and to the left are positive. */
+  longitudinalG: number;
+  lateralG: number;
   batteryTempC: number;
   socPct: number;
   coolantTempC: number;
@@ -144,7 +150,7 @@ export function encodeFrame(id: number, s: BusSignals, t: number, counter: numbe
   let body: number[];
   switch (id) {
     case CAN_ID.ECM_ENGINE:
-      body = [...u16(s.rpm * 2), u8(s.loadPct * 2.55), 0, 0, 0];
+      body = [...u16(s.rpm * 2), u8(s.loadPct * 2.55), u8(s.acceleratorPct * 2.55), 0, 0];
       break;
     case CAN_ID.ECM_TORQUE:
       body = [...i16(s.torqueNm * 10), 0, 0, 0, 0];
@@ -160,8 +166,11 @@ export function encodeFrame(id: number, s: BusSignals, t: number, counter: numbe
         spoofed: false,
         data: s.wheelKph.flatMap((w) => [...(w === null ? u16(0xffff) : u16(w * 100))]),
       };
+    case CAN_ID.ESC_YAW:
+      body = [...i16(s.longitudinalG * 1000), ...i16(s.lateralG * 1000), 0, 0];
+      break;
     case CAN_ID.ESC_BRAKE:
-      body = [u8(s.brakePct), s.absEnabled ? 1 : 0, 0, 0, 0, 0];
+      body = [u8(s.brakePct), s.absEnabled ? 1 : 0, ...u16(s.brakeBar * 10), 0, 0];
       break;
     case CAN_ID.TCM_GEAR:
       body = [GEARS.indexOf(s.gear), s.ratio, 0, 0, 0, 0];
@@ -203,6 +212,10 @@ export type DecodedFrame = Partial<{
   gear: Gear;
   ratio: number;
   brakePct: number;
+  brakeBar: number;
+  acceleratorPct: number;
+  longitudinalG: number;
+  lateralG: number;
   absEnabled: boolean;
   batteryTempC: number;
   socPct: number;
@@ -213,7 +226,11 @@ export type DecodedFrame = Partial<{
 export function decodeFrame({ id, data: d }: Pick<CanFrame, "id" | "data">): DecodedFrame {
   switch (id) {
     case CAN_ID.ECM_ENGINE:
-      return { rpm: readU16(d, 0) / 2, loadPct: (d[2] ?? 0) / 2.55 };
+      return {
+        rpm: readU16(d, 0) / 2,
+        loadPct: (d[2] ?? 0) / 2.55,
+        acceleratorPct: (d[3] ?? 0) / 2.55,
+      };
     case CAN_ID.ECM_TORQUE:
       return { torqueNm: readI16(d, 0) / 10 };
     case CAN_ID.EPS_STEERING:
@@ -225,8 +242,10 @@ export function decodeFrame({ id, data: d }: Pick<CanFrame, "id" | "data">): Dec
           return raw === 0xffff ? null : raw / 100;
         }),
       };
+    case CAN_ID.ESC_YAW:
+      return { longitudinalG: readI16(d, 0) / 1000, lateralG: readI16(d, 2) / 1000 };
     case CAN_ID.ESC_BRAKE:
-      return { brakePct: d[0] ?? 0, absEnabled: d[1] === 1 };
+      return { brakePct: d[0] ?? 0, absEnabled: d[1] === 1, brakeBar: readU16(d, 2) / 10 };
     case CAN_ID.TCM_GEAR:
       return { gear: GEARS[d[0] ?? 0] ?? "N", ratio: d[1] ?? 0 };
     case CAN_ID.BMS_STATUS:
@@ -249,10 +268,12 @@ export function describeFrame(frame: CanFrame) {
   if (v.rpm !== undefined) return `${Math.round(v.rpm)} rpm, load ${Math.round(v.loadPct ?? 0)}%`;
   if (v.torqueNm !== undefined) return `${Math.round(v.torqueNm)} Nm`;
   if (v.steeringDeg !== undefined) return `${v.steeringDeg.toFixed(1)}°`;
+  if (v.longitudinalG !== undefined)
+    return `${v.longitudinalG.toFixed(2)} g forward, ${(v.lateralG ?? 0).toFixed(2)} g left`;
   if (v.wheelKph) return v.wheelKph.map((w) => (w === null ? "INVALID" : w.toFixed(0))).join(" / ");
   if (v.gear !== undefined) return `Gear ${v.gear}`;
   if (v.brakePct !== undefined)
-    return `Brake ${v.brakePct}%, ABS ${v.absEnabled ? "ready" : "disabled"}`;
+    return `Brake ${v.brakePct}%, ${(v.brakeBar ?? 0).toFixed(1)} bar, ABS ${v.absEnabled ? "ready" : "disabled"}`;
   if (v.batteryTempC !== undefined) return `${v.batteryTempC} °C, ${v.socPct}% charge`;
   if (v.coolantTempC !== undefined)
     return `Coolant ${v.coolantTempC} °C, valve ${v.valvePositionPct}%`;

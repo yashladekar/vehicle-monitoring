@@ -1,5 +1,8 @@
 /// <reference lib="webworker" />
+import { setOrigin } from "@vehicle-monitoring/voc-core";
+
 import { SimulationEngine, STEP_S } from "@/simulation/engine";
+import { setNetwork } from "@/simulation/network";
 import type { SimCommand, SimMessage } from "@/simulation/protocol";
 
 /**
@@ -9,17 +12,23 @@ import type { SimCommand, SimMessage } from "@/simulation/protocol";
 const scope = self as unknown as DedicatedWorkerGlobalScope;
 const post = (message: SimMessage) => scope.postMessage(message);
 
-const engine = new SimulationEngine(post);
+let engine: SimulationEngine | null = null;
 let factor = 1;
 
-scope.onmessage = ({ data }: MessageEvent<SimCommand>) => {
-  if (data.type === "speed") factor = Math.max(0, Math.min(4, Math.round(data.factor)));
-  else engine.command(data);
-};
-
 const tick = () => {
+  if (!engine) return;
   for (let i = 0; i < factor; i++) engine.step();
   post({ type: "snapshot", snapshot: engine.snapshot() });
 };
-tick();
-setInterval(tick, STEP_S * 1000);
+
+scope.onmessage = ({ data }: MessageEvent<SimCommand>) => {
+  if (data.type === "init") {
+    if (engine) return;
+    setOrigin(data.place);
+    setNetwork(data.place?.network ?? null);
+    engine = new SimulationEngine(post);
+    tick();
+    setInterval(tick, STEP_S * 1000);
+  } else if (data.type === "speed") factor = Math.max(0, Math.min(4, Math.round(data.factor)));
+  else engine?.command(data);
+};

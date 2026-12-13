@@ -26,6 +26,9 @@ const GATEWAY: [number, number, number] = [0.72, 0.74, -0.22];
 const VALVE: [number, number, number] = [1.84, 0.55, -0.34];
 const BRAKE_UNIT: [number, number, number] = [1.6, 0.6, 0.48];
 const RADAR: [number, number, number] = [2.2, 0.47, 0];
+const AIRBAG: [number, number, number] = [0.34, 0.5, 0];
+/** The car faces +x with +y up, so its left side is at negative z. */
+const LEFT_TYRE: [number, number, number] = [1.42, 0.34, -0.82];
 const ecmPosition = (p: Powertrain): [number, number, number] =>
   p === "EV" ? [1.4, 0.5, 0.06] : [1.2, 0.78, 0.34];
 
@@ -37,6 +40,8 @@ const labelPosition = (part: TwinPart, powertrain: Powertrain) => {
     hv_battery: [0, 0.3, 0],
     cooling_valve: VALVE,
     esc_brakes: BRAKE_UNIT,
+    front_left_tyre: [LEFT_TYRE[0], 0.66, LEFT_TYRE[2]],
+    airbag_module: AIRBAG,
     front_radar: RADAR,
   }[part] as [number, number, number];
   return new Vector3(x, y + 0.22, z);
@@ -132,6 +137,7 @@ function Car({
   selectedPart,
   onSelectPart,
   wear,
+  motion,
   hovered,
   onHover,
   reducedMotion,
@@ -152,6 +158,22 @@ function Car({
   );
   const ev = powertrain === "EV";
   const ecm = ecmPosition(powertrain);
+  const body = useRef<Group>(null);
+  const wheels = useRef<(Group | null)[]>([]);
+  useFrame((_, delta) => {
+    const now = reducedMotion ? null : motion?.();
+    const k = 1 - Math.exp(-delta * 9);
+    const ease = (from: number, to: number) => from + (to - from) * k;
+    if (body.current) {
+      // Several times what a real car does, or it would not be visible at this size.
+      const { rotation } = body.current;
+      rotation.z = ease(rotation.z, Math.max(-0.07, Math.min(0.07, (now?.longitudinalG ?? 0) * 0.14)));
+      rotation.x = ease(rotation.x, Math.max(-0.07, Math.min(0.07, (now?.lateralG ?? 0) * 0.14)));
+    }
+    const steer = ((now?.steeringDeg ?? 0) / 15) * (Math.PI / 180);
+    for (const wheel of wheels.current.slice(0, 2))
+      if (wheel) wheel.rotation.y = ease(wheel.rotation.y, Math.max(-0.6, Math.min(0.6, steer)));
+  });
 
   const part = (id: TwinPart) => ({
     id,
@@ -166,13 +188,23 @@ function Car({
     <group>
       <gridHelper args={[14, 28, "#22323b", "#161f25"]} />
       {/* The shell must not swallow clicks meant for the parts inside it. */}
-      <mesh geometry={shell} material={xray} raycast={() => null} renderOrder={2} />
-      <lineSegments geometry={wire} raycast={() => null}>
-        <lineBasicMaterial color="#7fb4cf" transparent opacity={0.13} depthWrite={false} />
-      </lineSegments>
+      <group ref={body}>
+        <mesh geometry={shell} material={xray} raycast={() => null} renderOrder={2} />
+        <lineSegments geometry={wire} raycast={() => null}>
+          <lineBasicMaterial color="#7fb4cf" transparent opacity={0.13} depthWrite={false} />
+        </lineSegments>
+      </group>
 
       {WHEELS.map((p, i) => (
-        <Wheel key={i} position={p} wear={wear?.tyres} pads={wear?.brakePads} />
+        <group
+          key={i}
+          position={p}
+          ref={(g) => {
+            wheels.current[i] = g;
+          }}
+        >
+          <Wheel side={Math.sign(p[2])} wear={wear?.tyres} pads={wear?.brakePads} />
+        </group>
       ))}
       <Line points={[[1.42, 0.34, 0.7], [1.42, 0.34, -0.7]]} color="#3f5967" lineWidth={1.5} />
       <Line points={[[-1.42, 0.34, 0.7], [-1.42, 0.34, -0.7]]} color="#3f5967" lineWidth={1.5} />
@@ -244,6 +276,20 @@ function Car({
             <PartMaterial />
           </mesh>
         ))}
+      </Part>
+
+      <Part {...part("airbag_module")}>
+        <mesh position={AIRBAG}>
+          <boxGeometry args={[0.2, 0.07, 0.16]} />
+          <PartMaterial />
+        </mesh>
+      </Part>
+
+      <Part {...part("front_left_tyre")}>
+        <mesh position={LEFT_TYRE}>
+          <torusGeometry args={[0.335, 0.022, 10, 48]} />
+          <PartMaterial />
+        </mesh>
       </Part>
 
       <Part {...part("front_radar")}>
@@ -362,17 +408,16 @@ const wearColor = (wear: number) =>
   wear >= 0.8 ? "#ff5c61" : wear >= 0.55 ? "#f5a524" : "#4cc2aa";
 
 function Wheel({
-  position,
+  side,
   wear,
   pads,
 }: {
-  position: [number, number, number];
+  side: number;
   wear?: number;
   pads?: number;
 }) {
-  const side = Math.sign(position[2]);
   return (
-    <group position={position}>
+    <group>
       <mesh raycast={() => null}>
         <torusGeometry args={[0.28, 0.065, 12, 40]} />
         <meshStandardMaterial color="#2c3d47" transparent opacity={0.85} />

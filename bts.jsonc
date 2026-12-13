@@ -1,0 +1,28 @@
+// Better-T-Stack project metadata
+//
+// Keep this file to use the `add` command.
+// Add addons: pnpm dlx create-better-t-stack@latest add
+//
+// Docs: https://better-t-stack.dev/docs
+// Stack Builder: https://better-t-stack.dev/new
+
+{
+  "$schema": "https://r2.better-t-stack.dev/schema.json",
+  "version": "3.49.6",
+  "createdAt": "2026-12-12T23:01:05.812Z",
+  "reproducibleCommand": "pnpm create better-t-stack@latest vehicle-monitoring --frontend next --backend fastify --runtime node --database postgres --orm drizzle --api trpc --auth better-auth --payments none --addons turborepo --examples none --db-setup docker --web-deploy vercel --server-deploy vercel --git --package-manager pnpm --install",
+  "database": "postgres",
+  "orm": "drizzle",
+  "backend": "fastify",
+  "runtime": "node",
+  "frontend": ["next"],
+  "addons": ["turborepo"],
+  "examples": [],
+  "auth": "better-auth",
+  "payments": "none",
+  "packageManager": "pnpm",
+  "dbSetup": "docker",
+  "api": "trpc",
+  "webDeploy": "vercel",
+  "serverDeploy": "vercel",
+}

@@ -1,0 +1,178 @@
+import type { Wear } from "@vehicle-monitoring/voc-core/health";
+import type { CanaryHealth } from "@vehicle-monitoring/voc-core/ota";
+import { sql } from "drizzle-orm";
+import {
+  doublePrecision,
+  index,
+  integer,
+  jsonb,
+  pgEnum,
+  pgTable,
+  real,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from "drizzle-orm/pg-core";
+
+/**
+ * Every durable record except the vehicle registry belongs to a demo session: an anonymous id the
+ * browser generates. Concurrent presentations share a database without seeing each other's faults.
+ */
+
+export const powertrainEnum = pgEnum("powertrain", ["ICE", "EV"]);
+export const severityEnum = pgEnum("incident_severity", ["warning", "critical"]);
+export const incidentStatusEnum = pgEnum("incident_status", ["open", "scheduled", "resolved"]);
+export const rolloutStageEnum = pgEnum("ota_stage", [
+  "blocked",
+  "canary",
+  "promoted",
+  "rolled_back",
+]);
+export const orderStatusEnum = pgEnum("garage_order_status", ["booked", "completed", "cancelled"]);
+export const hazardKindEnum = pgEnum("hazard_kind", ["pothole", "black_ice", "debris"]);
+
+const createdAt = () => timestamp("created_at", { withTimezone: true }).defaultNow().notNull();
+
+export const vehicles = pgTable("vehicles", {
+  id: text("id").primaryKey(),
+  vin: text("vin").notNull().unique(),
+  model: text("model").notNull(),
+  modelCode: text("model_code").notNull(),
+  powertrain: powertrainEnum("powertrain").notNull(),
+  factoryFirmware: text("factory_firmware").notNull(),
+  createdAt: createdAt(),
+});
+
+export const incidents = pgTable(
+  "incidents",
+  {
+    id: uuid("id").primaryKey(),
+    demoSessionId: uuid("demo_session_id").notNull(),
+    vehicleId: text("vehicle_id")
+      .notNull()
+      .references(() => vehicles.id),
+    dtc: text("dtc").notNull(),
+    severity: severityEnum("severity").notNull(),
+    status: incidentStatusEnum("status").default("open").notNull(),
+    /** Street-level (resolution 9) and district (resolution 7) cells. */
+    cell: text("cell").notNull(),
+    district: text("district").notNull(),
+    speedKph: real("speed_kph").notNull(),
+    busLoadPct: real("bus_load_pct").notNull(),
+    createdAt: createdAt(),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("incidents_session_created_idx").on(t.demoSessionId, t.createdAt),
+    index("incidents_session_vehicle_idx").on(t.demoSessionId, t.vehicleId),
+  ],
+);
+
+export const otaRollouts = pgTable(
+  "ota_rollouts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    demoSessionId: uuid("demo_session_id").notNull(),
+    vehicleId: text("vehicle_id")
+      .notNull()
+      .references(() => vehicles.id),
+    incidentId: uuid("incident_id").references(() => incidents.id, { onDelete: "set null" }),
+    district: text("district").notNull(),
+    fromVersion: text("from_version").notNull(),
+    toVersion: text("to_version").notNull(),
+    stage: rolloutStageEnum("stage").notNull(),
+    percent: integer("percent").notNull(),
+    zoneFleet: integer("zone_fleet").notNull(),
+    /** UDS negative response code when the safe-state check refused the flash. */
+    nrc: text("nrc"),
+    reason: text("reason"),
+    gear: text("gear").notNull(),
+    speedKph: real("speed_kph").notNull(),
+    canaryHealth: jsonb("canary_health").$type<CanaryHealth>(),
+    createdAt: createdAt(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("ota_rollouts_session_created_idx").on(t.demoSessionId, t.createdAt),
+    index("ota_rollouts_session_vehicle_idx").on(t.demoSessionId, t.vehicleId),
+  ],
+);
+
+export const garageOrders = pgTable(
+  "garage_orders",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    demoSessionId: uuid("demo_session_id").notNull(),
+    vehicleId: text("vehicle_id")
+      .notNull()
+      .references(() => vehicles.id),
+    incidentId: uuid("incident_id").references(() => incidents.id, { onDelete: "set null" }),
+    dtc: text("dtc").notNull(),
+    vin: text("vin").notNull(),
+    sku: text("sku").notNull(),
+    partName: text("part_name").notNull(),
+    garageId: text("garage_id").notNull(),
+    slot: timestamp("slot", { withTimezone: true }).notNull(),
+    quoteUsd: integer("quote_usd").notNull(),
+    status: orderStatusEnum("status").default("booked").notNull(),
+    createdAt: createdAt(),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("garage_orders_session_vehicle_idx").on(t.demoSessionId, t.vehicleId),
+    uniqueIndex("garage_orders_slot_unique")
+      .on(t.demoSessionId, t.garageId, t.slot)
+      .where(sql`${t.status} = 'booked'`),
+    uniqueIndex("garage_orders_open_fault_unique")
+      .on(t.demoSessionId, t.vehicleId, t.dtc)
+      .where(sql`${t.status} = 'booked'`),
+  ],
+);
+
+export type PassportSnapshot = {
+  wear: Wear;
+  openFaults: string[];
+  odometerKm: number;
+  firmware: string;
+  incidentsTotal: number;
+  incidentsResolved: number;
+  servicesCompleted: number;
+};
+
+export const healthPassports = pgTable(
+  "health_passports",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    demoSessionId: uuid("demo_session_id").notNull(),
+    vehicleId: text("vehicle_id")
+      .notNull()
+      .references(() => vehicles.id),
+    vin: text("vin").notNull(),
+    score: integer("score").notNull(),
+    snapshot: jsonb("snapshot").$type<PassportSnapshot>().notNull(),
+    /** SHA-256 over the canonical passport content. */
+    fingerprint: text("fingerprint").notNull(),
+    issuedAt: timestamp("issued_at", { withTimezone: true }).notNull(),
+  },
+  (t) => [index("health_passports_session_vehicle_idx").on(t.demoSessionId, t.vehicleId)],
+);
+
+/** V2N cloud hazard memory. */
+export const hazardZones = pgTable(
+  "hazard_zones",
+  {
+    id: uuid("id").primaryKey(),
+    demoSessionId: uuid("demo_session_id").notNull(),
+    kind: hazardKindEnum("kind").notNull(),
+    cell: text("cell").notNull(),
+    lat: doublePrecision("lat").notNull(),
+    lng: doublePrecision("lng").notNull(),
+    reportedBy: text("reported_by")
+      .notNull()
+      .references(() => vehicles.id),
+    confirmations: integer("confirmations").default(1).notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("hazard_zones_session_cell_kind_unique").on(t.demoSessionId, t.cell, t.kind)],
+);

@@ -1,0 +1,28 @@
+packages:
+  - apps/*
+  - packages/*
+allowBuilds:
+  esbuild: true
+  sharp: true
+overrides:
+  "@next/env": npm:@varlock/nextjs-integration@2.0.1
+catalog:
+  zod: ^4.6.7
+  typescript: ^6.0.3
+  "@types/node": ^26.6.6
+  varlock: 1.25.0
+  tsx: ^4.23.15
+  "@trpc/server": ^11.36.8
+  better-auth: 1.7.30
+  lucide-react: ^1.89.0
+  next-themes: ^0.4.6
+  react: ^19.3.1
+  react-dom: ^19.3.1
+  sonner: ^2.0.8
+  "@trpc/client": ^11.36.8
+  "@tailwindcss/postcss": ^4.3.5
+  "@types/react": ^19.3.0
+  "@types/react-dom": ^19.3.0
+  tailwindcss: ^4.3.5
+  drizzle-orm: 1.0.0-rc.6
+  vitest: ^5.1.2

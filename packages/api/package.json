@@ -1,0 +1,28 @@
+{
+  "name": "@vehicle-monitoring/api",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "check-types": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@trpc/client": "catalog:",
+    "@trpc/server": "catalog:",
+    "@vehicle-monitoring/auth": "workspace:*",
+    "@vehicle-monitoring/db": "workspace:*",
+    "@vehicle-monitoring/voc-core": "workspace:*",
+    "drizzle-orm": "catalog:",
+    "zod": "catalog:",
+    "h3-js": "^4.5.0"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "@vehicle-monitoring/config": "workspace:*",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

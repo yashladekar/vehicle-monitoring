@@ -1,0 +1,243 @@
+import { fileURLToPath } from "node:url";
+
+import { PGlite } from "@electric-sql/pglite";
+import type { Database } from "@vehicle-monitoring/db";
+import {
+  canarySize,
+  childClusters,
+  DRIVER_VEHICLE_ID,
+  FLEET_TOTAL,
+  H3_RES,
+  HERO_FLEET,
+  HOME_METRO,
+} from "@vehicle-monitoring/voc-core";
+import { drizzle } from "drizzle-orm/pglite";
+import { migrate } from "drizzle-orm/pglite/migrator";
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+
+import { t } from "../src/index";
+import { appRouter } from "../src/routers/index";
+
+const createCaller = t.createCallerFactory(appRouter);
+let api: ReturnType<typeof createCaller>;
+let demoSessionId: string;
+
+const district = childClusters(HOME_METRO).reduce((a, b) => (a.vehicles > b.vehicles ? a : b));
+const cell = childClusters(district.cell)[0]!.cell;
+const parked = { gear: "P" as const, speedKph: 0 };
+
+beforeAll(async () => {
+  // The same committed migrations that production runs, on an in-process Postgres.
+  const db = drizzle({ client: new PGlite() });
+  await migrate(db, {
+    migrationsFolder: fileURLToPath(new URL("../../db/src/migrations", import.meta.url)),
+  });
+  api = createCaller({ db: db as unknown as Database, session: null });
+}, 60_000);
+beforeEach(() => {
+  demoSessionId = crypto.randomUUID();
+});
+
+async function report(vehicleId: string, dtc: "P0118" | "U0100") {
+  const id = crypto.randomUUID();
+  await api.fleet.reportIncident({
+    demoSessionId,
+    vehicleId,
+    id,
+    dtc,
+    cell,
+    speedKph: 40,
+    busLoadPct: 15,
+  });
+  return id;
+}
+
+describe("fleet", () => {
+  it("counts faults by hexagon and keeps sessions apart", async () => {
+    const id = await report(DRIVER_VEHICLE_ID, "P0118");
+    await api.fleet.reportIncident({
+      demoSessionId,
+      vehicleId: DRIVER_VEHICLE_ID,
+      id,
+      dtc: "P0118",
+      cell,
+      speedKph: 40,
+      busLoadPct: 15,
+    });
+    const metros = await api.fleet.getClusters({ demoSessionId, resolution: H3_RES.metro });
+    expect(metros.reduce((a, c) => a + c.vehicles, 0)).toBe(FLEET_TOTAL);
+    expect(metros.find((c) => c.cell === HOME_METRO)?.openIncidents).toBe(1);
+    const streets = await api.fleet.getClusters({
+      demoSessionId,
+      resolution: H3_RES.street,
+      parent: district.cell,
+    });
+    expect(streets.find((c) => c.cell === cell)?.openIncidents).toBe(1);
+
+    const other = crypto.randomUUID();
+    expect(await api.fleet.listIncidents({ demoSessionId: other })).toEqual([]);
+    await api.fleet.resetDemo({ demoSessionId: other });
+    expect(await api.fleet.listIncidents({ demoSessionId })).toHaveLength(1);
+  });
+
+  it("rejects combustion faults on electric vehicles and bad cluster parents", async () => {
+    await expect(
+      api.fleet.reportIncident({
+        demoSessionId,
+        vehicleId: DRIVER_VEHICLE_ID,
+        id: crypto.randomUUID(),
+        dtc: "P0302",
+        cell,
+        speedKph: 0,
+        busLoadPct: 15,
+      }),
+    ).rejects.toThrow("does not apply to EV");
+    await expect(
+      api.fleet.getClusters({ demoSessionId, resolution: 9, parent: HOME_METRO }),
+    ).rejects.toThrow();
+  });
+
+  it("confirms a known hazard instead of duplicating it", async () => {
+    const hazard = {
+      id: crypto.randomUUID(),
+      kind: "pothole" as const,
+      cell,
+      lat: 48.1,
+      lng: 11.5,
+      reportedBy: DRIVER_VEHICLE_ID,
+    };
+    await api.fleet.reportHazard({ demoSessionId, hazard });
+    const again = await api.fleet.reportHazard({
+      demoSessionId,
+      hazard: { ...hazard, id: crypto.randomUUID() },
+    });
+    expect(again).toEqual({ id: hazard.id, confirmations: 2 });
+  });
+});
+
+describe("OTA", () => {
+  it("records NRC 0x22 while moving, then canary, then promotion", async () => {
+    const vehicleId = HERO_FLEET[6]!.id;
+    const incidentId = await report(vehicleId, "U0100");
+    const target = { demoSessionId, vehicleId, district: district.cell, incidentId };
+
+    const refused = await api.ota.deployCanary({ ...target, motion: { gear: "D", speedKph: 47 } });
+    expect(refused).toMatchObject({ accepted: false, nrc: "0x22", rollout: { stage: "blocked" } });
+
+    const started = await api.ota.deployCanary({ ...target, motion: parked });
+    expect(started).toMatchObject({ accepted: true, rollout: { stage: "canary", percent: 5 } });
+
+    const health = { sampled: canarySize(district.vehicles), failed: 0, meanBusLoadPct: 15 };
+    const done = await api.ota.completeCanary({
+      demoSessionId,
+      rolloutId: started.rollout.id,
+      health,
+    });
+    expect(done).toMatchObject({ stage: "promoted", percent: 100 });
+    const [incident] = await api.fleet.listIncidents({ demoSessionId });
+    expect(incident?.status).toBe("resolved");
+    const districts = await api.fleet.getClusters({
+      demoSessionId,
+      resolution: 7,
+      parent: HOME_METRO,
+    });
+    expect(districts.find((c) => c.cell === district.cell)?.patchedVersion).toBe("4.2.2");
+
+    await expect(
+      api.ota.completeCanary({ demoSessionId, rolloutId: started.rollout.id, health }),
+    ).rejects.toThrow("already promoted");
+    await expect(
+      api.ota.completeCanary({
+        demoSessionId: crypto.randomUUID(),
+        rolloutId: started.rollout.id,
+        health,
+      }),
+    ).rejects.toThrow("Unknown rollout");
+  });
+
+  it("rolls back an unhealthy canary and leaves the fault open", async () => {
+    const vehicleId = HERO_FLEET[6]!.id;
+    const incidentId = await report(vehicleId, "U0100");
+    const { rollout } = await api.ota.deployCanary({
+      demoSessionId,
+      vehicleId,
+      district: district.cell,
+      incidentId,
+      motion: parked,
+    });
+    const size = canarySize(district.vehicles);
+    const done = await api.ota.completeCanary({
+      demoSessionId,
+      rolloutId: rollout.id,
+      health: { sampled: size, failed: Math.ceil(size / 10), meanBusLoadPct: 15 },
+    });
+    expect(done.stage).toBe("rolled_back");
+    const [incident] = await api.fleet.listIncidents({ demoSessionId });
+    expect(incident?.status).toBe("open");
+  });
+
+  it("still deploys when the referenced incident was never saved", async () => {
+    const result = await api.ota.deployCanary({
+      demoSessionId,
+      vehicleId: HERO_FLEET[6]!.id,
+      district: district.cell,
+      incidentId: crypto.randomUUID(),
+      motion: parked,
+    });
+    expect(result.rollout.incidentId).toBeNull();
+  });
+});
+
+describe("service", () => {
+  it("books VIN-exact stock once, completes it and feeds the passport", async () => {
+    const vehicleId = DRIVER_VEHICLE_ID;
+    const incidentId = await report(vehicleId, "P0118");
+    const query = { demoSessionId, vehicleId, dtc: "P0118" as const, position: { x: 0, y: 0 } };
+    const { part, garages } = await api.service.findGarages(query);
+    expect(part.sku).toBe("17-114-E1-B");
+    expect(garages.at(-1)?.stock).toBe(0);
+
+    const garage = garages[0]!;
+    const booking = {
+      demoSessionId,
+      vehicleId,
+      dtc: "P0118" as const,
+      incidentId,
+      garageId: garage.id,
+      slot: garage.slots[0]!,
+    };
+    const order = await api.service.bookOrder(booking);
+    expect(order.status).toBe("booked");
+    await expect(api.service.bookOrder(booking)).rejects.toThrow("no longer available");
+    await expect(
+      api.service.bookOrder({ ...booking, slot: garage.slots[1]! }),
+    ).rejects.toThrow("already booked");
+    await expect(
+      api.service.bookOrder({ ...booking, garageId: garages.at(-1)!.id }),
+    ).rejects.toThrow("in stock");
+
+    const after = await api.service.findGarages(query);
+    const same = after.garages.find((g) => g.id === garage.id)!;
+    expect(same.stock).toBe(garage.stock - 1);
+    expect(same.slots).not.toContain(booking.slot);
+
+    await api.service.completeOrder({ demoSessionId, orderId: order.id });
+    const passport = await api.vehicle.issuePassport({
+      demoSessionId,
+      vehicleId,
+      wear: { brakePads: 0.3, tyres: 0.4, battery: 0.2, coolingValve: 0.02 },
+      dtcs: [],
+      odometerKm: 41_000,
+      firmware: "4.2.1",
+    });
+    expect(passport.snapshot).toMatchObject({
+      incidentsTotal: 1,
+      incidentsResolved: 1,
+      servicesCompleted: 1,
+    });
+    expect(passport.fingerprint).toMatch(/^[0-9a-f]{64}$/);
+    const history = await api.vehicle.inspect({ demoSessionId, vehicleId });
+    expect(history.passport?.id).toBe(passport.id);
+    expect(history.orders[0]?.status).toBe("completed");
+  });
+});

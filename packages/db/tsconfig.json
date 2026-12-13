@@ -1,0 +1,6 @@
+{
+  "extends": "@vehicle-monitoring/config/tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true
+  }
+}

@@ -1,0 +1,126 @@
+import { createHash } from "node:crypto";
+
+import { TRPCError } from "@trpc/server";
+import {
+  garageOrders,
+  healthPassports,
+  incidents,
+  otaRollouts,
+} from "@vehicle-monitoring/db/schema/voc";
+import { getHeroVehicle, healthScore, wearSchema } from "@vehicle-monitoring/voc-core";
+import { dtcCodeSchema } from "@vehicle-monitoring/voc-core/dtc";
+import { and, desc, eq } from "drizzle-orm";
+import { z } from "zod";
+
+import { requireVehicle, vehicleProcedure } from "../demo";
+import { router } from "../index";
+
+export const vehicleRouter = router({
+  /** Durable history for one vehicle. Live signals come from the simulation worker. */
+  inspect: vehicleProcedure.query(async ({ ctx, input }) => {
+    const vehicle = getHeroVehicle(input.vehicleId);
+    if (!vehicle) throw new TRPCError({ code: "NOT_FOUND", message: "Unknown vehicle" });
+    const scope = <T extends typeof incidents | typeof otaRollouts | typeof garageOrders>(t: T) =>
+      and(eq(t.demoSessionId, input.demoSessionId), eq(t.vehicleId, input.vehicleId));
+    const [incidentRows, rolloutRows, orderRows, passportRows] = await Promise.all([
+      ctx.db
+        .select()
+        .from(incidents)
+        .where(scope(incidents))
+        .orderBy(desc(incidents.createdAt))
+        .limit(20),
+      ctx.db
+        .select()
+        .from(otaRollouts)
+        .where(scope(otaRollouts))
+        .orderBy(desc(otaRollouts.createdAt))
+        .limit(20),
+      ctx.db
+        .select()
+        .from(garageOrders)
+        .where(scope(garageOrders))
+        .orderBy(desc(garageOrders.createdAt))
+        .limit(20),
+      ctx.db
+        .select()
+        .from(healthPassports)
+        .where(
+          and(
+            eq(healthPassports.demoSessionId, input.demoSessionId),
+            eq(healthPassports.vehicleId, input.vehicleId),
+          ),
+        )
+        .orderBy(desc(healthPassports.issuedAt))
+        .limit(1),
+    ]);
+    return {
+      vehicle,
+      incidents: incidentRows,
+      rollouts: rolloutRows,
+      orders: orderRows,
+      passport: passportRows[0] ?? null,
+    };
+  }),
+
+  /** Issues a resale passport: score and history are computed here, not taken from the client. */
+  issuePassport: vehicleProcedure
+    .input(
+      z.object({
+        wear: wearSchema,
+        dtcs: z.array(dtcCodeSchema).max(5),
+        odometerKm: z.number().int().min(0).max(2_000_000),
+        firmware: z.string().regex(/^\d+\.\d+\.\d+$/),
+      }),
+    )
+    .mutation(async ({ ctx, input }) => {
+      const vehicle = await requireVehicle(ctx.db, input.vehicleId);
+      const [faults, orders] = await Promise.all([
+        ctx.db
+          .select({ status: incidents.status })
+          .from(incidents)
+          .where(
+            and(
+              eq(incidents.demoSessionId, input.demoSessionId),
+              eq(incidents.vehicleId, input.vehicleId),
+            ),
+          ),
+        ctx.db
+          .select({ id: garageOrders.id })
+          .from(garageOrders)
+          .where(
+            and(
+              eq(garageOrders.demoSessionId, input.demoSessionId),
+              eq(garageOrders.vehicleId, input.vehicleId),
+              eq(garageOrders.status, "completed"),
+            ),
+          ),
+      ]);
+      const snapshot = {
+        wear: input.wear,
+        openFaults: [...new Set(input.dtcs)].sort(),
+        odometerKm: input.odometerKm,
+        firmware: input.firmware,
+        incidentsTotal: faults.length,
+        incidentsResolved: faults.filter((f) => f.status === "resolved").length,
+        servicesCompleted: orders.length,
+      };
+      const score = healthScore(input);
+      const issuedAt = new Date();
+      const fingerprint = createHash("sha256")
+        .update(JSON.stringify([vehicle.vin, score, snapshot, issuedAt.toISOString()]))
+        .digest("hex");
+      const [row] = await ctx.db
+        .insert(healthPassports)
+        .values({
+          demoSessionId: input.demoSessionId,
+          vehicleId: vehicle.id,
+          vin: vehicle.vin,
+          score,
+          snapshot,
+          fingerprint,
+          issuedAt,
+        })
+        .returning();
+      return row!;
+    }),
+});

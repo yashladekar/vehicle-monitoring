@@ -1,0 +1,94 @@
+@import "@vehicle-monitoring/ui/globals.css";
+
+@theme inline {
+  --font-sans: var(--font-barlow), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+  --color-warning: var(--warning);
+  --color-critical: var(--critical);
+  --color-signal: var(--signal);
+}
+
+/* Fleet Command: an instrument panel at night. Colour is spent on faults and live links only. */
+.voc {
+  color-scheme: dark;
+  --background: #0b1013;
+  --foreground: #e6edf0;
+  --card: #10171b;
+  --card-foreground: #e6edf0;
+  --popover: #141d22;
+  --popover-foreground: #e6edf0;
+  --primary: #e6edf0;
+  --primary-foreground: #0b1013;
+  --secondary: #1b262c;
+  --secondary-foreground: #e6edf0;
+  --muted: #182126;
+  --muted-foreground: #93a4ad;
+  --accent: #1b262c;
+  --accent-foreground: #e6edf0;
+  --border: #223039;
+  --input: #2c3c46;
+  --ring: #7fb4cf;
+  --destructive: #ff5c61;
+  --warning: #f5a524;
+  --critical: #ff5c61;
+  --signal: #4cc2aa;
+  color: var(--foreground);
+  background: var(--background);
+}
+
+/* Driver Companion: daylight, rounded and plain-spoken. Shares every component by token. */
+.driver-app {
+  color-scheme: light;
+  --background: #f3f5f4;
+  --foreground: #14201f;
+  --card: #ffffff;
+  --card-foreground: #14201f;
+  --primary: #14201f;
+  --primary-foreground: #ffffff;
+  --secondary: #e6ebe9;
+  --secondary-foreground: #14201f;
+  --muted: #eaeeed;
+  --muted-foreground: #566563;
+  --accent: #e6ebe9;
+  --accent-foreground: #14201f;
+  --border: #dbe2df;
+  --input: #c8d1ce;
+  --ring: #14201f;
+  --warning: #9a5a00;
+  --critical: #c22b31;
+  --signal: #0f766a;
+  color: var(--foreground);
+  background: var(--background);
+}
+
+.twin-label {
+  position: absolute;
+  top: 0;
+  left: 0;
+  /* Shown once the 3D scene has placed it. */
+  opacity: 0;
+  pointer-events: none;
+  border: 1px solid;
+  background: #0b1013e6;
+  color: #e6edf0;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 2px 7px;
+  white-space: nowrap;
+}
+.twin-label-compact {
+  border-radius: 6px;
+  font-size: 11px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .feed-enter {
+    animation: feed-enter 420ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+}
+@keyframes feed-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+}

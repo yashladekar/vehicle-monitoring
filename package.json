@@ -1,0 +1,50 @@
+{
+  "name": "vehicle-monitoring",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "type": "module",
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "check-types": "turbo run check-types",
+    "dev:web": "turbo run dev -F web --",
+    "dev:server": "turbo run dev -F server --",
+    "db:push": "turbo run db:push -F @vehicle-monitoring/db --",
+    "db:studio": "turbo run db:studio -F @vehicle-monitoring/db --",
+    "db:generate": "turbo run db:generate -F @vehicle-monitoring/db --",
+    "db:migrate": "turbo run db:migrate -F @vehicle-monitoring/db --",
+    "db:start": "turbo run db:start -F @vehicle-monitoring/db --",
+    "db:watch": "turbo run db:watch -F @vehicle-monitoring/db --",
+    "db:stop": "turbo run db:stop -F @vehicle-monitoring/db --",
+    "db:down": "turbo run db:down -F @vehicle-monitoring/db --",
+    "deploy:setup": "pnpm dlx vercel link",
+    "dev:vercel": "pnpm dlx vercel dev -L",
+    "env:preview": "tsx scripts/sync-vercel-env.ts preview",
+    "env:production": "tsx scripts/sync-vercel-env.ts production",
+    "deploy": "pnpm dlx vercel deploy",
+    "deploy:prod": "pnpm dlx vercel deploy --prod",
+    "deploy:check": "pnpm dlx vercel deploy --dry",
+    "env:generate": "varlock codegen --path ./apps/web/ && varlock codegen --path ./apps/server/ && varlock codegen --path ./packages/db/",
+    "postinstall": "varlock codegen --path ./apps/web/ && varlock codegen --path ./apps/server/ && varlock codegen --path ./packages/db/",
+    "auth:generate": "cd apps/server && pnpm run auth:generate",
+    "test": "turbo run test"
+  },
+  "dependencies": {
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "@vehicle-monitoring/config": "workspace:*",
+    "tsx": "catalog:",
+    "turbo": "^2.11.14",
+    "typescript": "catalog:",
+    "varlock": "catalog:"
+  },
+  "packageManager": "pnpm@12.29.0",
+  "varlock": {
+    "loadPath": "./apps/server/"
+  }
+}

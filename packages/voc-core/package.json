@@ -1,0 +1,21 @@
+{
+  "name": "@vehicle-monitoring/voc-core",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "check-types": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "h3-js": "^4.5.0",
+    "zod": "catalog:"
+  },
+  "devDependencies": {
+    "@vehicle-monitoring/config": "workspace:*",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

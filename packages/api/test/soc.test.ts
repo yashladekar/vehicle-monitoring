@@ -267,13 +267,36 @@ describe("analysis", () => {
       bucketHours: 1,
     });
     expect(data.open).toEqual({ total: 3, exposed: 1, unassigned: 3 });
-    expect(data.speed).toEqual({ alerts: 3, detectS: 1.5, containS: 4 });
+    expect(data.speed).toEqual({ alerts: 3, detectS: 1.5, containS: 4, previous: 0, resolved: 0 });
+    expect(data.severityMix.reduce((sum, entry) => sum + entry.total, 0)).toBe(3);
+    expect(data.resolutionMix).toEqual([{ resolution: null, total: 3 }]);
+    expect(data.activity.length).toBeGreaterThan(0);
+    expect(data.activity.every((event) => event.alertId)).toBe(true);
     expect(data.series.map((s) => s.total)).toEqual([1, 1, 1]);
     expect(data.series.every((s) => s.bucket === 2 || s.bucket === 1)).toBe(true);
     // Exposed comes before more severe alerts that are already contained.
     expect(data.queue.map((a) => a.kind)).toEqual(["fuzz", "flood", "replay"]);
     expect(data.risk[0]!.vehicleId).toBe(CAR);
     expect(await as.viewer.soc.attackCounts()).toContainEqual({ kind: "flood", total: 1 });
+  });
+
+  it("filters the overview to a brushed window", async () => {
+    const now = Date.now();
+    await send(report());
+    const from = new Date(now - 2 * 3_600_000).toISOString();
+    const inside = await as.viewer.soc.overview({
+      from,
+      to: new Date(now + 60_000).toISOString(),
+      bucketHours: 1,
+    });
+    expect(inside.speed.alerts).toBe(1);
+    const outside = await as.viewer.soc.overview({
+      from,
+      to: new Date(now - 3_600_000).toISOString(),
+      bucketHours: 1,
+    });
+    expect(outside.speed.alerts).toBe(0);
+    expect(outside.series).toEqual([]);
   });
 
   it("filters the queue and treats wildcards as plain text", async () => {

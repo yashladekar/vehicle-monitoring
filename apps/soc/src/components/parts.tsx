@@ -23,7 +23,9 @@ export function Section({
   return (
     <section className={cn("min-w-0 border bg-card", className)}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-4 pt-3.5 pb-2.5">
-        <h2 className="text-sm font-semibold">{title}</h2>
+        <h2 className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+          {title}
+        </h2>
         {aside && <div className="text-xs text-muted-foreground">{aside}</div>}
       </div>
       {children}
@@ -34,8 +36,35 @@ export function Section({
 export function PageTitle({ title, children }: { title: string; children?: React.ReactNode }) {
   return (
     <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
-      <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+      <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
       {children && <p className="text-sm text-muted-foreground">{children}</p>}
+    </div>
+  );
+}
+
+export function Stat({
+  label,
+  value,
+  detail,
+  tone,
+  children,
+}: {
+  label: string;
+  value: React.ReactNode;
+  detail?: React.ReactNode;
+  tone?: string;
+  children?: React.ReactNode;
+}) {
+  return (
+    <div className="min-w-0 border bg-card px-4 py-3">
+      <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+        {label}
+      </p>
+      <div className="mt-1.5 flex items-baseline justify-between gap-3">
+        <p className={cn("text-2xl leading-none font-semibold tabular-nums", tone)}>{value}</p>
+        {children}
+      </div>
+      {detail && <p className="mt-1.5 text-xs text-muted-foreground">{detail}</p>}
     </div>
   );
 }
@@ -133,15 +162,17 @@ export function AlertTable({
   alerts,
   now,
   hideVehicle,
+  sticky,
 }: {
   alerts: Alert[];
   now: number;
   hideVehicle?: boolean;
+  sticky?: boolean;
 }) {
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-sm">
-        <thead className="border-b">
+        <thead className={cn("border-b", sticky && "sticky top-12 z-10 bg-card")}>
           <tr>
             <th className={thClass}>Alert</th>
             <th className={thClass}>Severity</th>
@@ -183,38 +214,6 @@ export function AlertTable({
           ))}
         </tbody>
       </table>
-    </div>
-  );
-}
-
-export function Pager({
-  page,
-  pageSize,
-  total,
-  onPage,
-}: {
-  page: number;
-  pageSize: number;
-  total: number;
-  onPage: (page: number) => void;
-}) {
-  if (total <= pageSize && page === 0) return null;
-  return (
-    <div className="flex items-center justify-end gap-3 border-t px-4 py-2.5 text-xs text-muted-foreground">
-      <span className="tabular-nums">
-        {total === 0 ? 0 : page * pageSize + 1}–{Math.min(total, (page + 1) * pageSize)} of {total}
-      </span>
-      <Button size="sm" variant="outline" disabled={page === 0} onClick={() => onPage(page - 1)}>
-        Previous
-      </Button>
-      <Button
-        size="sm"
-        variant="outline"
-        disabled={(page + 1) * pageSize >= total}
-        onClick={() => onPage(page + 1)}
-      >
-        Next
-      </Button>
     </div>
   );
 }

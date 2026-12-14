@@ -103,6 +103,7 @@ async function riskByVehicle(db: Reader) {
       caseStatus: socAlerts.caseStatus,
       resolution: socAlerts.resolution,
       detectedAt: socAlerts.detectedAt,
+      lastSeenAt: socAlerts.lastSeenAt,
     })
     .from(socAlerts)
     .where(gte(socAlerts.detectedAt, new Date(now.getTime() - RISK_WINDOW_DAYS * DAY_MS)));
@@ -119,6 +120,12 @@ async function riskByVehicle(db: Reader) {
       risk: vehicleRisk(alerts, now),
       alerts: alerts.length,
       unresolved: alerts.filter((a) => a.caseStatus !== "resolved").length,
+      exposed: alerts.filter(
+        (a) =>
+          a.caseStatus !== "resolved" &&
+          a.vehicleState === "open" &&
+          now.getTime() - a.lastSeenAt.getTime() < SOC_LINK_TIMEOUT_MS,
+      ).length,
       lastAlertAt: new Date(Math.max(...alerts.map((a) => a.detectedAt.getTime()))),
     }))
     .sort((a, b) => b.risk - a.risk || b.lastAlertAt.getTime() - a.lastAlertAt.getTime());
@@ -137,52 +144,107 @@ export const socRouter = router({
       z.object({
         /** Start of the first bar, aligned to the reader's own clock. */
         from: z.iso.datetime(),
-        bucketHours: z.union([z.literal(1), z.literal(24)]),
+        /** End of the window. Defaults to now; a zoomed chart passes the brushed end. */
+        to: z.iso.datetime().optional(),
+        bucketHours: z.union([z.literal(1), z.literal(6), z.literal(24)]),
       }),
     )
     .query(async ({ ctx, input }) => {
-      const from = new Date(Math.max(Date.parse(input.from), Date.now() - 31 * DAY_MS));
-      const inRange = gte(socAlerts.detectedAt, from);
+      const now = Date.now();
+      const from = new Date(Math.max(Date.parse(input.from), now - 31 * DAY_MS));
+      const to = new Date(Math.min(input.to ? Date.parse(input.to) : now, now));
+      const spanMs = Math.max(1, to.getTime() - from.getTime());
+      const prevFrom = new Date(from.getTime() - spanMs);
+      const inRange = and(gte(socAlerts.detectedAt, from), lt(socAlerts.detectedAt, to));
+      const inPrevious = and(gte(socAlerts.detectedAt, prevFrom), lt(socAlerts.detectedAt, from));
       const seconds = sql.raw(String(input.bucketHours * 3600));
       const bucket =
         sql<number>`floor(extract(epoch from (${socAlerts.detectedAt} - ${from.toISOString()}::timestamptz)) / ${seconds})::int`.as(
           "bucket",
         );
-      const [[open], [speed], series, queue, risk] = await Promise.all([
-        ctx.db
-          .select({
-            total: count(),
-            exposed: sql<number>`(count(*) filter (where ${exposed()}))::int`,
-            unassigned: sql<number>`(count(*) filter (where ${isNull(socAlerts.assigneeId)}))::int`,
-          })
-          .from(socAlerts)
-          .where(unresolved),
-        ctx.db
-          .select({
-            alerts: count(),
-            detectS: avg(socAlerts.detectedInS).mapWith(Number),
-            containS: avg(socAlerts.containedInS).mapWith(Number),
-          })
-          .from(socAlerts)
-          .where(inRange),
-        ctx.db
-          .select({ bucket, kind: socAlerts.kind, total: count() })
-          .from(socAlerts)
-          .where(inRange)
-          .groupBy(sql`bucket`, socAlerts.kind),
-        ctx.db
-          .select(alertWithAssignee)
-          .from(socAlerts)
-          .leftJoin(user, eq(user.id, socAlerts.assigneeId))
-          .where(unresolved)
-          .orderBy(...byUrgency())
-          .limit(8),
-        riskByVehicle(ctx.db),
-      ]);
+      const heatFrom = new Date(now - 7 * DAY_MS);
+      const [[open], [speed], [resolved], [previous], series, severityMix, resolutionMix, heatmap, queue, risk, activity] =
+        await Promise.all([
+          ctx.db
+            .select({
+              total: count(),
+              exposed: sql<number>`(count(*) filter (where ${exposed()}))::int`,
+              unassigned: sql<number>`(count(*) filter (where ${isNull(socAlerts.assigneeId)}))::int`,
+            })
+            .from(socAlerts)
+            .where(unresolved),
+          ctx.db
+            .select({
+              alerts: count(),
+              detectS: avg(socAlerts.detectedInS).mapWith(Number),
+              containS: avg(socAlerts.containedInS).mapWith(Number),
+            })
+            .from(socAlerts)
+            .where(inRange),
+          ctx.db
+            .select({ total: count() })
+            .from(socAlerts)
+            .where(and(gte(socAlerts.resolvedAt, from), lt(socAlerts.resolvedAt, to))),
+          ctx.db.select({ total: count() }).from(socAlerts).where(inPrevious),
+          ctx.db
+            .select({ bucket, kind: socAlerts.kind, total: count() })
+            .from(socAlerts)
+            .where(inRange)
+            .groupBy(sql`bucket`, socAlerts.kind),
+          ctx.db
+            .select({ severity: socAlerts.severity, total: count() })
+            .from(socAlerts)
+            .where(inRange)
+            .groupBy(socAlerts.severity),
+          ctx.db
+            .select({ resolution: socAlerts.resolution, total: count() })
+            .from(socAlerts)
+            .where(inRange)
+            .groupBy(socAlerts.resolution),
+          ctx.db
+            .select({
+              dow: sql<number>`extract(dow from ${socAlerts.detectedAt})::int`,
+              hour: sql<number>`extract(hour from ${socAlerts.detectedAt})::int`,
+              total: count(),
+            })
+            .from(socAlerts)
+            .where(gte(socAlerts.detectedAt, heatFrom))
+            .groupBy(
+              sql`extract(dow from ${socAlerts.detectedAt})`,
+              sql`extract(hour from ${socAlerts.detectedAt})`,
+            ),
+          ctx.db
+            .select(alertWithAssignee)
+            .from(socAlerts)
+            .leftJoin(user, eq(user.id, socAlerts.assigneeId))
+            .where(unresolved)
+            .orderBy(...byUrgency())
+            .limit(8),
+          riskByVehicle(ctx.db),
+          ctx.db
+            .select({
+              id: socEvents.id,
+              alertId: socEvents.alertId,
+              vehicleId: socAlerts.vehicleId,
+              actorName: socEvents.actorName,
+              type: socEvents.type,
+              detail: socEvents.detail,
+              createdAt: socEvents.createdAt,
+            })
+            .from(socEvents)
+            .leftJoin(socAlerts, eq(socAlerts.id, socEvents.alertId))
+            .where(isNotNull(socEvents.alertId))
+            .orderBy(desc(socEvents.createdAt))
+            .limit(12),
+        ]);
       return {
         open: open!,
-        speed: speed!,
+        speed: { ...speed!, resolved: resolved?.total ?? 0, previous: previous?.total ?? 0 },
         series,
+        severityMix,
+        resolutionMix,
+        heatmap,
+        activity,
         queue: queue.map((r) => toAlert(r.alert, r.assigneeName)),
         risk: risk.filter((v) => v.risk > 0).slice(0, 5),
       };
@@ -196,11 +258,39 @@ export const socRouter = router({
         kind: attackKindSchema.optional(),
         owner: z.enum(["me", "none"]).optional(),
         vehicle: z.string().trim().max(20).optional(),
-        page: pageInput,
+        sort: z
+          .enum(["urgency", "newest", "oldest", "severity", "vehicle", "case"])
+          .default("urgency"),
+        dir: z.enum(["asc", "desc"]).default("asc"),
+        cursor: pageInput,
       }),
     )
     .query(async ({ ctx, input }) => {
-      const { status, severity, kind, owner, vehicle } = input;
+      const { status, severity, kind, owner, vehicle, sort, dir } = input;
+      const order =
+        sort === "newest"
+          ? [desc(socAlerts.detectedAt), asc(socAlerts.id)]
+          : sort === "oldest"
+            ? [asc(socAlerts.detectedAt), asc(socAlerts.id)]
+            : sort === "severity"
+              ? [
+                  dir === "desc" ? desc(socAlerts.severity) : asc(socAlerts.severity),
+                  desc(socAlerts.detectedAt),
+                  asc(socAlerts.id),
+                ]
+              : sort === "vehicle"
+                ? [
+                    dir === "desc" ? desc(socAlerts.vehicleId) : asc(socAlerts.vehicleId),
+                    desc(socAlerts.detectedAt),
+                    asc(socAlerts.id),
+                  ]
+                : sort === "case"
+                  ? [
+                      dir === "desc" ? desc(socAlerts.caseStatus) : asc(socAlerts.caseStatus),
+                      desc(socAlerts.detectedAt),
+                      asc(socAlerts.id),
+                    ]
+                  : byUrgency();
       const where = and(
         status === "unresolved"
           ? unresolved
@@ -219,9 +309,9 @@ export const socRouter = router({
           .from(socAlerts)
           .leftJoin(user, eq(user.id, socAlerts.assigneeId))
           .where(where)
-          .orderBy(...byUrgency())
+          .orderBy(...order)
           .limit(PAGE_SIZE)
-          .offset(input.page * PAGE_SIZE),
+          .offset(input.cursor * PAGE_SIZE),
         ctx.db.select({ total: count() }).from(socAlerts).where(where),
       ]);
       return {
@@ -573,9 +663,31 @@ export const socRouter = router({
 
   /** Everything a person did. What vehicles reported stays on each alert's timeline. */
   audit: socProcedure("audit")
-    .input(z.object({ page: pageInput }))
+    .input(
+      z.object({
+        cursor: pageInput,
+        q: z.string().trim().max(80).optional(),
+        type: z.string().trim().max(20).optional(),
+        order: z.enum(["newest", "oldest"]).default("newest"),
+      }),
+    )
     .query(async ({ ctx, input }) => {
-      const byPerson = isNotNull(socEvents.actorName);
+      const like = input.q ? `%${input.q.replace(/[\\%_]/g, "\\$&")}%` : undefined;
+      const order =
+        input.order === "oldest"
+          ? [asc(socEvents.createdAt), asc(socEvents.id)]
+          : [desc(socEvents.createdAt), asc(socEvents.id)];
+      const where = and(
+        isNotNull(socEvents.actorName),
+        input.type ? eq(socEvents.type, input.type) : undefined,
+        like
+          ? or(
+              ilike(socEvents.detail, like),
+              ilike(socEvents.actorName, like),
+              ilike(socAlerts.vehicleId, like),
+            )
+          : undefined,
+      );
       const [events, [found]] = await Promise.all([
         ctx.db
           .select({
@@ -589,11 +701,15 @@ export const socRouter = router({
           })
           .from(socEvents)
           .leftJoin(socAlerts, eq(socAlerts.id, socEvents.alertId))
-          .where(byPerson)
-          .orderBy(desc(socEvents.createdAt), asc(socEvents.id))
+          .where(where)
+          .orderBy(...order)
           .limit(PAGE_SIZE)
-          .offset(input.page * PAGE_SIZE),
-        ctx.db.select({ total: count() }).from(socEvents).where(byPerson),
+          .offset(input.cursor * PAGE_SIZE),
+        ctx.db
+          .select({ total: count() })
+          .from(socEvents)
+          .leftJoin(socAlerts, eq(socAlerts.id, socEvents.alertId))
+          .where(where),
       ]);
       return { events, total: found?.total ?? 0, pageSize: PAGE_SIZE };
     }),

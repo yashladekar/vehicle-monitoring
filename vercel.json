@@ -26,7 +26,7 @@
       "framework": "fastify",
       "entrypoint": "src/index.ts",
       "installCommand": "cd ../.. && pnpm install",
-      "buildCommand": "pnpm run env:generate && pnpm run check-types",
+      "buildCommand": "pnpm run env:generate && pnpm run check-types && if [ \"$VERCEL_ENV\" = production ]; then pnpm --filter @vehicle-monitoring/db run db:migrate:deploy; fi",
       "functions": {
         "src/index.ts": {
           "includeFiles": "{package.json,apps/server/.env.schema,node_modules/.bin/varlock,node_modules/varlock/**,node_modules/.pnpm/varlock@*/node_modules/varlock/**}"

@@ -207,6 +207,7 @@ Run standalone Node/Bun tools that use Varlock from the owning app directory so 
 - Dry-run check (no upload): pnpm run deploy:check
 - Preview deploy: pnpm run deploy
 - Production deploy: pnpm run deploy:prod
+- Database migrations run as part of the server build, on production deployments only, against the `DATABASE_URL` the site uses. If one fails, the deployment stops and the previous version stays live. The old version keeps running until the new one is ready, so a migration must not break it. Preview deployments never migrate.
 - Web requests under `/api/*` route to the server service, which serves those paths directly. Local server URLs include `/api` too.
   Vercel Services share project environment variables, but deploys do not upload local `.env` files automatically. Link the project with `vercel link`, then run the env sync command before your first deploy (otherwise the deployment starts with no env vars), or pass one-off envs with `vercel deploy -e KEY=value`.
   Pass Vercel CLI flags to the env sync command directly, for example: `pnpm run env:production --scope your-team`.

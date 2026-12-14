@@ -22,8 +22,9 @@ Fleet Command also has:
 
 The app asks for your location and then runs the fleet on the real roads around you, with 3D buildings and bridges and a live "You" marker. The 3D button switches to a flat map. If you refuse, or there are too few roads nearby, it stays in the synthetic demo city.
 
-- Your exact position stays in the browser. The road query uses a point rounded to about 1 km, sent to a public [Overpass](https://overpass-api.de) server. Map tiles come from [OpenFreeMap](https://openfreemap.org), which sees which area you look at. Neither needs a key.
-- Overpass is free and can be slow, so the first visit to an area can take up to a minute. The browser then keeps its roads for 14 days.
+- Your exact position stays in the browser. The road query uses a point rounded to about 1 km, sent to a public Overpass server: [ovp.dresel.systems](https://ovp.dresel.systems) for your part of the world, or [private.coffee](https://overpass.private.coffee) when that fails. Map tiles come from [OpenFreeMap](https://openfreemap.org), which sees which area you look at. Neither needs a key.
+- These servers are free, allow use by apps and come without guarantees. Do not use `overpass-api.de`: it is for OpenStreetMap mappers and has banned this app.
+- They can be slow, so the first visit to an area can take up to a minute. The browser then keeps its roads for 14 days.
 - Each area keeps its own saved history.
 - Cars slow for bends, stop at lights that go green, yellow, red, and climb ramps onto flyovers. Deck heights are estimated from the OpenStreetMap `layer` tag, at 6.5 m per level.
 - Where OpenStreetMap has fewer than eight mapped traffic lights, the busiest junctions get one too. The dead zone scenario marks a stretch of real road as having no coverage; that gap is simulated.

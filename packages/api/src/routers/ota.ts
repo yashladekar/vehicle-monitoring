@@ -90,9 +90,10 @@ export const otaRouter = router({
             role: input.role,
             approver,
           });
+          // The event's actor names the signer. The email stays here: events reach webhooks and apps.
           await record(tx, ctx.scope, {
             type: "release.approved",
-            data: { version: OTA_TARGET_VERSION, role: input.role, approver },
+            data: { version: OTA_TARGET_VERSION, role: input.role },
           });
         });
       } catch (error) {

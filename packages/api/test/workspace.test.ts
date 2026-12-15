@@ -139,6 +139,10 @@ describe("workspace access", () => {
     ).rejects.toThrow("second person");
     const signed = await grace.ota.approveRelease({ ...scope, role: "cybersecurity", approver: "xx" });
     expect(signed.map((a) => a.approver)).toEqual(["ada@example.test", "grace@example.test"]);
+    const { events } = await ada.workspace.events({ ...scope, after: 0 });
+    const approvals = events.filter((e) => e.type === "release.approved");
+    expect(approvals.map((e) => e.actor)).toEqual(["ada", "grace"]);
+    expect(JSON.stringify(approvals)).not.toContain("@example.test");
   });
 });
 

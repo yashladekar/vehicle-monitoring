@@ -9,6 +9,12 @@ import { z } from "zod";
 import { requireVehicle } from "./scope";
 
 /**
+ * Vehicles whose row this instance has seen committed, per database. A car posts every second, so
+ * this saves a write per reading. Vehicle rows are never deleted.
+ */
+const storedVehicles = new WeakMap<Database, Set<string>>();
+
+/**
  * Stores one reading posted by a real car's bridge.
  *
  * Without a workspace, the session id in the body decides which browser sees it, so it works like a
@@ -37,13 +43,16 @@ export async function ingestTelemetry(
         body: { error: "This is a workspace. Post to /api/v1/telemetry with an API key." },
       };
   }
-  try {
-    await requireVehicle(db, vehicleId);
-  } catch (error) {
-    if (error instanceof TRPCError && error.code === "NOT_FOUND")
-      return { status: 404, body: { error: error.message } };
-    throw error;
-  }
+  const stored = storedVehicles.get(db) ?? new Set<string>();
+  storedVehicles.set(db, stored);
+  if (!stored.has(vehicleId))
+    try {
+      await requireVehicle(db, vehicleId);
+    } catch (error) {
+      if (error instanceof TRPCError && error.code === "NOT_FOUND")
+        return { status: 404, body: { error: error.message } };
+      throw error;
+    }
   await db
     .insert(liveTelemetry)
     .values({ demoSessionId, vehicleId, sample })
@@ -56,5 +65,7 @@ export async function ingestTelemetry(
         receivedAt: sql`now()`,
       },
     });
+  // Only now, outside any transaction, is the row certain to be committed.
+  stored.add(vehicleId);
   return { status: 202, body: { accepted: Object.keys(sample) } };
 }

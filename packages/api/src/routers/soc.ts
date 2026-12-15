@@ -435,18 +435,18 @@ export const socRouter = router({
   /** People an alert can be assigned to. */
   assignees: socProcedure("assign").query(async ({ ctx }) => {
     const rows = await ctx.db
-      .select({ id: user.id, name: user.name, email: user.email, role: socMembers.role })
+      .select({ id: user.id, name: user.name, role: socMembers.role })
       .from(user)
       .leftJoin(socMembers, eq(socMembers.userId, user.id))
       .where(
         or(
           isNotNull(socMembers.role),
-          ctx.socAdminEmail ? eq(user.email, ctx.socAdminEmail.trim().toLowerCase()) : undefined,
+          ctx.socAdminUserId ? eq(user.id, ctx.socAdminUserId.trim()) : undefined,
         ),
       )
       .orderBy(asc(user.name));
     return rows
-      .filter((r) => isFixedAdmin(ctx, r.email) || socCan(r.role, "investigate"))
+      .filter((r) => isFixedAdmin(ctx, r.id) || socCan(r.role, "investigate"))
       .map(({ id, name }) => ({ id, name }));
   }),
 
@@ -735,7 +735,7 @@ export const socRouter = router({
       .orderBy(desc(isNull(socMembers.role)), desc(user.createdAt))
       .limit(500);
     return rows.map((r) => {
-      const fixed = isFixedAdmin(ctx, r.email);
+      const fixed = isFixedAdmin(ctx, r.id);
       return { ...r, role: fixed ? ("admin" as const) : r.role, fixed };
     });
   }),
@@ -752,7 +752,7 @@ export const socRouter = router({
           .where(eq(user.id, input.userId));
         if (!target)
           throw new TRPCError({ code: "NOT_FOUND", message: "This account does not exist." });
-        if (isFixedAdmin(ctx, target.email))
+        if (isFixedAdmin(ctx, target.id))
           throw new TRPCError({
             code: "CONFLICT",
             message: "This admin is set in the server settings and cannot be changed here.",

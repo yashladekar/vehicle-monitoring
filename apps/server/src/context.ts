@@ -14,14 +14,20 @@ export const baseContext = {
   afterResponse: (task) =>
     waitUntil(task().catch((error: unknown) => console.error("Background work failed:", error))),
   allowPrivateWebhooks: ENV.ALLOW_PRIVATE_WEBHOOKS,
-  socAdminEmail: ENV.SOC_ADMIN_EMAIL || undefined,
+  socAdminUserId: ENV.SOC_ADMIN_USER_ID || undefined,
   trafficApiKey: ENV.TRAFFIC_API_KEY || undefined,
 } satisfies Partial<Context>;
 
 const CLIENT_ID = /^[\w-]{1,64}$/;
 
-export async function createContext({ req }: CreateFastifyContextOptions): Promise<Context> {
-  const session = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) });
+export async function createContext({ req, res }: CreateFastifyContextOptions): Promise<Context> {
+  const { headers, response: session } = await auth.api.getSession({
+    headers: fromNodeHeaders(req.headers),
+    returnHeaders: true,
+  });
+  // A fresh session cookie cache, so the next requests can skip the session query again.
+  const cookies = headers.getSetCookie();
+  if (cookies.length > 0) res.header("set-cookie", cookies);
   const clientId = String(req.headers["x-client-id"] ?? "");
   return { ...baseContext, session, origin: CLIENT_ID.test(clientId) ? clientId : undefined };
 }

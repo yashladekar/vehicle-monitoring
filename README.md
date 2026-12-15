@@ -70,7 +70,7 @@ POST /api/telemetry/ingest
 ```
 
 - `obd` takes decoded mode 01 values for PIDs `05`, `0C`, `0D`, `11`, `5A` and `5B`. `vss` takes the paths in `packages/voc-core/src/vss.ts`. Anything else is ignored, and `vss` wins where both give a value.
-- Post about once a second. After 5 seconds of silence the car goes back to being simulated.
+- Post about once a second. After 5 seconds of silence the car goes back to being simulated. One address may post 300 times a minute; past that the answer is `429` with `Retry-After`.
 - Only the newest reading is kept, in the `live_telemetry` table, and the page asks for it once a second while listening.
 - The real speed moves the car along the simulated roads. Its position is not sent or used, and it cannot be stopped from the app.
 - Anyone who has the session ID can send data to that page, so treat it like a password. This address is for the demo only: a [workspace](#connect-other-applications) needs an API key and uses `/api/v1/telemetry`.
@@ -111,7 +111,7 @@ curl http://localhost:3000/api/v1/incidents -H "Authorization: Bearer voc_…"
 
 - Signed calls follow [Standard Webhooks](https://www.standardwebhooks.com): check `webhook-signature` with the secret shown once when you add the webhook.
 - A call that fails is tried again after 1, 5 and 30 minutes, 2 hours and 12 hours. The same event can arrive twice, so ignore a `webhook-id` you have already handled.
-- The server runs no timers. Retries go out with the next event, so for quiet workspaces set `MAINTENANCE_SECRET` and have any scheduler call `POST /api/maintenance` with `Authorization: Bearer <secret>` every few minutes. That call also deletes old events.
+- The server runs no timers. Retries go out with the next event. `vercel.json` has a daily cron for `/api/maintenance`, which also deletes old events, demos untouched for 7 days and expired sign-ins and invitations. Set `CRON_SECRET` (16+ characters) in the Vercel project to turn it on. On a paid plan, run it every few minutes so quiet workspaces get their retries sooner. Any other scheduler can call it with `Authorization: Bearer <secret>`.
 - Addresses on private networks are refused. For local testing set `ALLOW_PRIVATE_WEBHOOKS=true`, never on a server.
 
 To add a REST call, add an entry to `ROUTES` in `packages/api/src/rest.ts`; the OpenAPI description follows by itself. To add a webhook format, such as Teams, add it to `FORMATS` in `packages/api/src/webhooks.ts` and to `WEBHOOK_FORMATS` in `packages/voc-core/src/workspace.ts`.
@@ -135,7 +135,7 @@ A new account sees nothing until an admin gives it a role. To set up the first a
 
 1. Set `SOC_ORIGIN=http://localhost:3002` in `apps/server/.env` and restart the server.
 2. Open http://localhost:3002/soc and create your account.
-3. Set `SOC_ADMIN_EMAIL` to that address in the same file and restart again. Emails are not verified, so always create the account **before** setting this.
+3. The SOC shows that account's ID while it waits for access. Set `SOC_ADMIN_USER_ID` to it in the same file and restart again. It is an account ID rather than an email because emails are not verified, so anyone could sign up with the admin's address.
 
 How the two apps connect: while a car is under attack, the vehicle app reports it through `security.sync` every 3 seconds, and the reply carries any commands from the SOC. The vehicle app must stay open for a command to reach its car. After 20 seconds without a report the SOC shows "No contact", and an unconfirmed command expires after 60 seconds.
 
@@ -165,10 +165,10 @@ Resetting the demo does not erase SOC history.
 `apps/web` and `apps/server` deploy to Vercel Serverless, so **never add simulation loops or raw WebSocket servers to `apps/server`**. The server only handles request-sized reads and writes.
 
 - The app works without the backend, but history, bookings and passports need it.
-- The demo needs no sign-in. Its rows are scoped by a random session ID stored in the browser. Workspaces need an account or an API key, and the SOC needs a role. Only API keys are rate limited.
+- The demo needs no sign-in. Its rows are scoped by a random session ID stored in the browser. Workspaces need an account or an API key, and the SOC needs a role. API keys are rate limited per server instance. Sign-in and sign-up are limited to 3 tries per address every 10 seconds, counted in Postgres so every instance shares the count.
 - The 72 cars are the same in every workspace. Only what happens to them is separate.
 - Black box recordings live in the browser's memory and are lost on reload. Security alerts are too in the vehicle app, but the SOC keeps its own copy.
-- Anyone who can open the vehicle app can send alerts to the SOC, up to 200 per demo session.
+- Anyone who can open the vehicle app can send alerts to the SOC, up to 200 per demo session and 100 every 10 minutes from all demos together. Alerts from workspaces do not count toward the second limit.
 - Release sign-off is modelled on UNECE R156 and is not a compliance tool. In the demo, approver names are typed in and not verified.
 - The fleet, traffic, demo city, garages, prices and savings are simulated. 72 cars run full physics; the other 2.4 million are statistical.
 

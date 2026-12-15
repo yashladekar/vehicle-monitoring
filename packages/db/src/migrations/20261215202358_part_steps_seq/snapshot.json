@@ -1,0 +1,92 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "93d1725b-8558-43cb-9aa7-a9d50fcb63db",
+  "prevIds": [
+    "14a4374c-2540-49e1-90c2-21703f1540e1"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "part_request_steps",
+        "seq"
+      ],
+      "writes": [
+        "s|col|public.part_request_steps.seq",
+        "n|col|public.part_request_steps.seq",
+        "e|col|public.part_request_steps.seq"
+      ],
+      "reads": [
+        "n|tbl|public.part_request_steps",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "recreate_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "part_request_steps",
+        "part_request_steps_request_idx"
+      ],
+      "writes": [
+        "s|idx|public.part_request_steps_request_idx",
+        "n|idx|public.part_request_steps_request_idx",
+        "e|idx|public.part_request_steps_request_idx",
+        "n|rel|public.part_request_steps_request_idx"
+      ],
+      "reads": [
+        "n|tbl|public.part_request_steps",
+        "n|sch|public",
+        "n|col|public.part_request_steps.part_request_id",
+        "n|col|public.part_request_steps.seq"
+      ],
+      "sharedWrites": [],
+      "sqlHash": "83d0357ae3ae2277"
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "part_request_steps",
+        "name": "seq",
+        "type": "bigserial",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "alter",
+      "key": "indexes\u0000[\"public\",\"part_request_steps_request_idx\"]",
+      "set": {
+        "columns": [
+          {
+            "value": "part_request_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "seq",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ]
+      }
+    }
+  ]
+}

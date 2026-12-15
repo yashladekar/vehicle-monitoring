@@ -90,7 +90,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
       </main>
     );
   const { role } = me.data;
-  if (!role) return <NoAccess email={me.data.email} recheck={() => void me.refetch()} />;
+  if (!role) return <NoAccess {...me.data} recheck={() => void me.refetch()} />;
 
   const page = NAV.find((item) => isCurrent(item.href, path));
   const allowed = NAV.filter((item) => socCan(role, item.needs));
@@ -327,13 +327,17 @@ function SignOut() {
   );
 }
 
-function NoAccess({ email, recheck }: { email: string; recheck: () => void }) {
+function NoAccess({ id, email, recheck }: { id: string; email: string; recheck: () => void }) {
   return (
     <main className="mx-auto max-w-md space-y-4 p-6 pt-24">
       <h1 className="text-2xl font-semibold tracking-tight">Waiting for access</h1>
       <p className="text-sm text-muted-foreground">
         You are signed in as <span className="text-foreground">{email}</span>, but this account has
         no SOC role yet. Ask an admin to give you one on the Team page.
+      </p>
+      <p className="text-sm text-muted-foreground">
+        Setting up the first admin? Put this account ID in <code>SOC_ADMIN_USER_ID</code> on the
+        server: <code className="select-all break-all text-foreground">{id}</code>
       </p>
       <div className="flex gap-2">
         <Button onClick={recheck}>Check again</Button>

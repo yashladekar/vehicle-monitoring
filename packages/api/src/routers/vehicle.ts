@@ -10,12 +10,15 @@ import {
 } from "@vehicle-monitoring/db/schema/voc";
 import { getHeroVehicle, healthScore, LIVE_STALE_MS, wearSchema } from "@vehicle-monitoring/voc-core";
 import { dtcCodeSchema } from "@vehicle-monitoring/voc-core/dtc";
-import { and, desc, eq, gt, sql } from "drizzle-orm";
+import { and, desc, eq, gt, notInArray, sql } from "drizzle-orm";
 import { z } from "zod";
 
 import { record } from "../events";
 import { router } from "../index";
 import { requireVehicle, scopedProcedure, vehicleProcedure } from "../scope";
+
+/** Passports kept per car in a demo; issuing a new one drops the oldest. */
+export const MAX_DEMO_PASSPORTS = 20;
 
 export const vehicleRouter = router({
   /** Durable history for one vehicle. Live signals come from the simulation worker. */
@@ -141,6 +144,27 @@ export const vehicleRouter = router({
             issuedAt,
           })
           .returning();
+        if (ctx.scope.kind === "demo")
+          await tx.delete(healthPassports).where(
+            and(
+              eq(healthPassports.demoSessionId, input.demoSessionId),
+              eq(healthPassports.vehicleId, vehicle.id),
+              notInArray(
+                healthPassports.id,
+                tx
+                  .select({ id: healthPassports.id })
+                  .from(healthPassports)
+                  .where(
+                    and(
+                      eq(healthPassports.demoSessionId, input.demoSessionId),
+                      eq(healthPassports.vehicleId, vehicle.id),
+                    ),
+                  )
+                  .orderBy(desc(healthPassports.issuedAt))
+                  .limit(MAX_DEMO_PASSPORTS),
+              ),
+            ),
+          );
         await record(tx, ctx.scope, {
           type: "passport.issued",
           data: { passportId: row!.id, vehicleId: vehicle.id, vin: vehicle.vin, score, fingerprint },

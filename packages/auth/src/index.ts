@@ -21,6 +21,13 @@ export function createAuth(
     }),
     trustedOrigins: [env.CORS_ORIGIN, ...extraOrigins],
     emailAndPassword: { enabled: true },
+    // Kept in Postgres: in memory, each serverless instance would count sign-in attempts on its own.
+    // On everywhere, not only in production, so local runs behave like the deployment.
+    rateLimit: { enabled: true, storage: "database" },
+    // Signed-in pages refresh every few seconds, so the session is read from a signed cookie for up
+    // to 5 minutes instead of from Postgres each time. A sign-out elsewhere takes that long to apply;
+    // workspace and SOC roles are still checked on every request.
+    session: { cookieCache: { enabled: true, maxAge: 5 * 60 } },
     secret: env.BETTER_AUTH_SECRET,
     baseURL: env.BETTER_AUTH_URL,
     advanced: {

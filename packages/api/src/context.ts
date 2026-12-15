@@ -22,7 +22,7 @@ export type Context = {
   /** Lets webhooks reach this machine and its network. For local development only. */
   allowPrivateWebhooks?: boolean;
   /** This account is always a SOC admin, so there is someone to give everyone else access. */
-  socAdminEmail?: string;
+  socAdminUserId?: string;
   /** TomTom key for real traffic incidents. Without it they are simulated. */
   trafficApiKey?: string;
 };

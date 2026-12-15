@@ -75,6 +75,8 @@ export const socAlerts = pgTable(
   (t) => [
     uniqueIndex("soc_alerts_source_unique").on(t.demoSessionId, t.sourceId),
     index("soc_alerts_detected_idx").on(t.detectedAt),
+    // The SOC counts and lists open alerts every few seconds; resolved ones are most of the table.
+    index("soc_alerts_unresolved_idx").on(t.detectedAt).where(sql`${t.caseStatus} <> 'resolved'`),
     index("soc_alerts_vehicle_idx").on(t.vehicleId, t.detectedAt),
   ],
 );

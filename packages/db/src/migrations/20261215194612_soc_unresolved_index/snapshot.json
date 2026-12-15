@@ -1,0 +1,56 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "14a4374c-2540-49e1-90c2-21703f1540e1",
+  "prevIds": [
+    "6c4ecc81-8c02-4f42-8530-3a20d4d86d1e"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "soc_alerts",
+        "soc_alerts_unresolved_idx"
+      ],
+      "writes": [
+        "s|idx|public.soc_alerts_unresolved_idx",
+        "n|idx|public.soc_alerts_unresolved_idx",
+        "e|idx|public.soc_alerts_unresolved_idx",
+        "n|rel|public.soc_alerts_unresolved_idx"
+      ],
+      "reads": [
+        "n|tbl|public.soc_alerts",
+        "n|sch|public",
+        "n|col|public.soc_alerts.detected_at"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "soc_alerts",
+        "name": "soc_alerts_unresolved_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "detected_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": "\"case_status\" <> 'resolved'",
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    }
+  ]
+}

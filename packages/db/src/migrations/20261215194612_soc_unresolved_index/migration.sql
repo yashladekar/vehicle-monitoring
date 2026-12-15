@@ -1,0 +1,1 @@
+CREATE INDEX "soc_alerts_unresolved_idx" ON "soc_alerts" ("detected_at") WHERE "case_status" <> 'resolved';

@@ -1,6 +1,7 @@
 import { createHmac } from "node:crypto";
 
 import type { Database } from "@vehicle-monitoring/db";
+import { incidents, manufacturingTickets, partRequests } from "@vehicle-monitoring/db/schema/voc";
 import { webhookDeliveries } from "@vehicle-monitoring/db/schema/workspace";
 import {
   type AlertReport,
@@ -10,10 +11,11 @@ import {
   DRIVER_VEHICLE_ID,
   HOME_METRO,
 } from "@vehicle-monitoring/voc-core";
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { createRateLimiter } from "../src/api-keys";
+import { pruneExpired } from "../src/fleet-records";
 import type { Context } from "../src/context";
 import { ingestTelemetry } from "../src/ingest";
 import { handleRest, openApiDocument, ROUTES } from "../src/rest";
@@ -137,6 +139,10 @@ describe("workspace access", () => {
     ).rejects.toThrow("second person");
     const signed = await grace.ota.approveRelease({ ...scope, role: "cybersecurity", approver: "xx" });
     expect(signed.map((a) => a.approver)).toEqual(["ada@example.test", "grace@example.test"]);
+    const { events } = await ada.workspace.events({ ...scope, after: 0 });
+    const approvals = events.filter((e) => e.type === "release.approved");
+    expect(approvals.map((e) => e.actor)).toEqual(["ada", "grace"]);
+    expect(JSON.stringify(approvals)).not.toContain("@example.test");
   });
 });
 
@@ -367,5 +373,42 @@ describe("public API", () => {
     expect([wait("a"), wait("a"), wait("a"), wait("b")]).toEqual([0, 0, 60, 0]);
     now = 60_000;
     expect(wait("a")).toBe(0);
+  });
+});
+
+describe("maintenance", () => {
+  it("clears demos untouched for a week, but never a workspace or a demo waiting for a part", async () => {
+    const [idle, active, waiting] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+    for (const demoSessionId of [idle, active, workspaceId])
+      await ada.fleet.reportIncident({ demoSessionId, ...fault() });
+    await anonymous.fleet.reportIncident({ demoSessionId: waiting, ...fault(), dtc: "P0118" });
+    const old = new Date(Date.now() - 8 * 86_400_000);
+    await db
+      .update(incidents)
+      .set({ createdAt: old })
+      .where(inArray(incidents.demoSessionId, [idle, workspaceId, waiting]));
+    const [request] = await db
+      .update(partRequests)
+      .set({ createdAt: old, updatedAt: old })
+      .where(eq(partRequests.demoSessionId, waiting))
+      .returning();
+    // Ordered eight days ago and due in two, as a 10-day manufacturing order is.
+    await db.insert(manufacturingTickets).values({
+      demoSessionId: waiting,
+      partRequestId: request!.id,
+      reference: "MFG-TEST",
+      vin: request!.vin,
+      sku: request!.sku,
+      partName: request!.partName,
+      garageId: "test-garage",
+      dueAt: new Date(Date.now() + 2 * 86_400_000),
+      createdAt: old,
+    });
+
+    expect(await pruneExpired(db)).toEqual({ demosCleared: 1 });
+    expect(await anonymous.fleet.listIncidents({ demoSessionId: idle })).toEqual([]);
+    expect(await anonymous.fleet.listIncidents({ demoSessionId: active })).toHaveLength(1);
+    expect(await anonymous.fleet.listIncidents({ demoSessionId: waiting })).toHaveLength(1);
+    expect(await ada.fleet.listIncidents(scope)).toHaveLength(1);
   });
 });

@@ -47,6 +47,9 @@ const clusterInput = z
     "District clusters need a metro parent, and street clusters need a district parent",
   );
 
+/** Anyone can write to a demo, so its history is capped. Workspaces belong to accounts. */
+export const MAX_DEMO_INCIDENTS = 500;
+
 export const fleetRouter = router({
   /** Background fleet per hexagon, joined with this session's open faults and patched zones. */
   getClusters: scopedProcedure.input(clusterInput).query(async ({ ctx, input }) => {
@@ -117,6 +120,17 @@ export const fleetRouter = router({
     )
     .mutation(async ({ ctx, input }) => {
       const vehicle = await requireVehicle(ctx.db, input.vehicleId);
+      if (ctx.scope.kind === "demo") {
+        const [existing] = await ctx.db
+          .select({ total: count() })
+          .from(incidents)
+          .where(eq(incidents.demoSessionId, input.demoSessionId));
+        if ((existing?.total ?? 0) >= MAX_DEMO_INCIDENTS)
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: `A demo keeps up to ${MAX_DEMO_INCIDENTS} faults. Clear its history first.`,
+          });
+      }
       const definition = DTC_CATALOG[input.dtc];
       if (!definition.powertrains.includes(vehicle.powertrain))
         throw new TRPCError({

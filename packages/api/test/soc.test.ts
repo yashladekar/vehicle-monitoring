@@ -4,10 +4,15 @@ import { type AlertReport, HERO_FLEET, type SocRole } from "@vehicle-monitoring/
 import { eq } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { MAX_ALERTS_PER_SESSION } from "../src/routers/security";
+import {
+  DEMO_ALERT_WINDOW_MS,
+  MAX_ALERTS_PER_SESSION,
+  MAX_DEMO_ALERTS_PER_WINDOW,
+} from "../src/routers/security";
 import { type Caller, createCaller, signUp, testDb } from "./setup";
 
 const ADMIN = "boss@example.test";
+const ADMIN_ID = "admin";
 const CAR = HERO_FLEET[20]!.id;
 
 let db: Database;
@@ -19,7 +24,7 @@ beforeAll(async () => {
   db = await testDb();
   vehicleApp = createCaller({ db, session: null });
   const account = async (id: string, role?: SocRole, email = `${id}@example.test`) => {
-    const caller = await signUp(db, id, { socAdminEmail: ADMIN.toUpperCase() }, email);
+    const caller = await signUp(db, id, { socAdminUserId: ADMIN_ID }, email);
     if (role) await db.insert(socMembers).values({ userId: id, role });
     return caller;
   };
@@ -59,6 +64,13 @@ describe("access", () => {
     await expect(vehicleApp.soc.alerts({})).rejects.toThrow("Authentication required");
     expect((await as.stranger.soc.me()).role).toBeNull();
     await expect(as.stranger.soc.alerts({})).rejects.toThrow("do not have access");
+  });
+
+  it("knows the fixed admin by account, so the admin's email gives nothing", async () => {
+    const config = { socAdminUserId: ADMIN_ID };
+    const impostor = await signUp(db, "impostor", config, ADMIN.toUpperCase());
+    expect((await impostor.soc.me()).role).toBeNull();
+    expect((await as.admin.soc.me()).role).toBe("admin");
   });
 
   it("gives each role exactly its own actions", async () => {
@@ -139,9 +151,25 @@ describe("reports from vehicles", () => {
   });
 
   it("limits how many alerts one browser can create", async () => {
-    for (let i = 0; i < MAX_ALERTS_PER_SESSION; i += 25)
+    for (let i = 0; i < MAX_ALERTS_PER_SESSION; i += 25) {
       await send(...Array.from({ length: 30 }, () => report()));
+      // Spread over time, so only the limit per browser applies.
+      await db.update(socAlerts).set({ detectedAt: new Date(Date.now() - DEMO_ALERT_WINDOW_MS) });
+    }
     expect((await as.viewer.soc.alerts({})).total).toBe(MAX_ALERTS_PER_SESSION);
+  });
+
+  it("limits new alerts from all demos together, but not from workspaces", async () => {
+    for (let i = 0; i < MAX_DEMO_ALERTS_PER_WINDOW; i += 25)
+      await vehicleApp.security.sync({
+        demoSessionId: crypto.randomUUID(),
+        alerts: Array.from({ length: 30 }, () => report()),
+      });
+    expect((await as.viewer.soc.alerts({})).total).toBe(MAX_DEMO_ALERTS_PER_WINDOW);
+
+    const { id } = await as.analyst.workspace.create({ name: "Depot", home: null });
+    await as.analyst.security.sync({ demoSessionId: id, alerts: [report()] });
+    expect((await as.viewer.soc.alerts({})).total).toBe(MAX_DEMO_ALERTS_PER_WINDOW + 1);
   });
 });
 

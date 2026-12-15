@@ -1,4 +1,5 @@
 import { socActions, socAlerts } from "@vehicle-monitoring/db/schema/soc";
+import { workspaces } from "@vehicle-monitoring/db/schema/workspace";
 import {
   type AlertReport,
   alertReportSchema,
@@ -9,7 +10,7 @@ import {
   type SocAction,
   type VehicleThreatState,
 } from "@vehicle-monitoring/voc-core";
-import { and, asc, count, desc, eq, gt, inArray, ne, notInArray, or } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, gte, inArray, ne, notExists, notInArray, or } from "drizzle-orm";
 import { z } from "zod";
 
 import { record } from "../events";
@@ -19,6 +20,12 @@ import { logEvent } from "../soc";
 
 /** The reporting side is anonymous, so one browser cannot fill the queue without limit. */
 export const MAX_ALERTS_PER_SESSION = 200;
+/**
+ * New demo ids cost nothing, so all demos together get this many new alerts per window. Workspace
+ * members are signed in and do not count against it.
+ */
+export const MAX_DEMO_ALERTS_PER_WINDOW = 100;
+export const DEMO_ALERT_WINDOW_MS = 10 * 60_000;
 const ORDER: Record<VehicleThreatState, number> = { open: 0, contained: 1, closed: 2 };
 /** The vehicle state that proves each command worked. */
 const CONFIRMED_AT: Record<SocAction, number> = {
@@ -56,6 +63,22 @@ export const securityRouter = router({
           .where(and(mine, inArray(socAlerts.sourceId, sourceIds)));
         const [stored] = await tx.select({ total: count() }).from(socAlerts).where(mine);
         let room = MAX_ALERTS_PER_SESSION - (stored?.total ?? 0);
+        if (ctx.scope.kind === "demo" && room > 0) {
+          // shortcut: syncs running at the same moment can each see the same count, so the limit can
+          // be passed by up to 30 per concurrent sync; take a lock here if that ever matters.
+          const [recent] = await tx
+            .select({ total: count() })
+            .from(socAlerts)
+            .where(
+              and(
+                gte(socAlerts.detectedAt, new Date(Date.now() - DEMO_ALERT_WINDOW_MS)),
+                notExists(
+                  tx.select().from(workspaces).where(eq(workspaces.id, socAlerts.demoSessionId)),
+                ),
+              ),
+            );
+          room = Math.min(room, MAX_DEMO_ALERTS_PER_WINDOW - (recent?.total ?? 0));
+        }
         const now = new Date();
         const ids: string[] = [];
         const changes: Parameters<typeof record>[2][] = [];

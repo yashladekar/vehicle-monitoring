@@ -168,7 +168,7 @@ Resetting the demo does not erase SOC history.
 - The demo needs no sign-in. Its rows are scoped by a random session ID stored in the browser. Workspaces need an account or an API key, and the SOC needs a role. Only API keys are rate limited.
 - The 72 cars are the same in every workspace. Only what happens to them is separate.
 - Black box recordings live in the browser's memory and are lost on reload. Security alerts are too in the vehicle app, but the SOC keeps its own copy.
-- Anyone who can open the vehicle app can send alerts to the SOC, up to 200 per demo session.
+- Anyone who can open the vehicle app can send alerts to the SOC, up to 200 per demo session and 100 every 10 minutes from all demos together. Alerts from workspaces do not count toward the second limit.
 - Release sign-off is modelled on UNECE R156 and is not a compliance tool. In the demo, approver names are typed in and not verified.
 - The fleet, traffic, demo city, garages, prices and savings are simulated. 72 cars run full physics; the other 2.4 million are statistical.
 

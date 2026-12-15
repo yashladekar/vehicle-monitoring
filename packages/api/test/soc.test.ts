@@ -4,7 +4,11 @@ import { type AlertReport, HERO_FLEET, type SocRole } from "@vehicle-monitoring/
 import { eq } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { MAX_ALERTS_PER_SESSION } from "../src/routers/security";
+import {
+  DEMO_ALERT_WINDOW_MS,
+  MAX_ALERTS_PER_SESSION,
+  MAX_DEMO_ALERTS_PER_WINDOW,
+} from "../src/routers/security";
 import { type Caller, createCaller, signUp, testDb } from "./setup";
 
 const ADMIN = "boss@example.test";
@@ -139,9 +143,25 @@ describe("reports from vehicles", () => {
   });
 
   it("limits how many alerts one browser can create", async () => {
-    for (let i = 0; i < MAX_ALERTS_PER_SESSION; i += 25)
+    for (let i = 0; i < MAX_ALERTS_PER_SESSION; i += 25) {
       await send(...Array.from({ length: 30 }, () => report()));
+      // Spread over time, so only the limit per browser applies.
+      await db.update(socAlerts).set({ detectedAt: new Date(Date.now() - DEMO_ALERT_WINDOW_MS) });
+    }
     expect((await as.viewer.soc.alerts({})).total).toBe(MAX_ALERTS_PER_SESSION);
+  });
+
+  it("limits new alerts from all demos together, but not from workspaces", async () => {
+    for (let i = 0; i < MAX_DEMO_ALERTS_PER_WINDOW; i += 25)
+      await vehicleApp.security.sync({
+        demoSessionId: crypto.randomUUID(),
+        alerts: Array.from({ length: 30 }, () => report()),
+      });
+    expect((await as.viewer.soc.alerts({})).total).toBe(MAX_DEMO_ALERTS_PER_WINDOW);
+
+    const { id } = await as.analyst.workspace.create({ name: "Depot", home: null });
+    await as.analyst.security.sync({ demoSessionId: id, alerts: [report()] });
+    expect((await as.viewer.soc.alerts({})).total).toBe(MAX_DEMO_ALERTS_PER_WINDOW + 1);
   });
 });
 

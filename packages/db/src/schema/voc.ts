@@ -9,6 +9,7 @@ import {
 } from "@vehicle-monitoring/voc-core/parts";
 import { inArray, sql } from "drizzle-orm";
 import {
+  bigserial,
   boolean,
   doublePrecision,
   index,
@@ -199,12 +200,13 @@ export const partRequestSteps = pgTable(
     kind: text("kind").$type<PartStepKind>().notNull(),
     note: text("note").notNull(),
     actor: text("actor").notNull(),
-    // The wall clock, unlike now(), moves on within a transaction, so one request's steps keep their order.
     createdAt: timestamp("created_at", { withTimezone: true })
       .default(sql`clock_timestamp()`)
       .notNull(),
+    /** Insertion order. Steps written in one transaction can share a timestamp. */
+    seq: bigserial("seq", { mode: "number" }).notNull(),
   },
-  (t) => [index("part_request_steps_request_idx").on(t.partRequestId, t.createdAt)],
+  (t) => [index("part_request_steps_request_idx").on(t.partRequestId, t.seq)],
 );
 
 /** Raised when neither a garage nor the warehouse has the part. */

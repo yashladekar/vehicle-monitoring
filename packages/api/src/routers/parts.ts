@@ -76,7 +76,7 @@ async function listRequests(
           .select()
           .from(partRequestSteps)
           .where(inArray(partRequestSteps.partRequestId, ids))
-          .orderBy(asc(partRequestSteps.createdAt)),
+          .orderBy(asc(partRequestSteps.seq)),
         db
           .select()
           .from(manufacturingTickets)

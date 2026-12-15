@@ -1,6 +1,6 @@
 import { createAuth } from "@vehicle-monitoring/auth";
 import type { Database } from "@vehicle-monitoring/db";
-import { rateLimit } from "@vehicle-monitoring/db/schema/auth";
+import { rateLimit, session } from "@vehicle-monitoring/db/schema/auth";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { testDb } from "./setup";
@@ -39,5 +39,30 @@ describe("sign-in limit", () => {
     expect(statuses).toEqual([401, 401, 401, 429]);
     // In one test process even memory would be shared, so check the count really is in Postgres.
     expect(await db.select({ count: rateLimit.count }).from(rateLimit)).toEqual([{ count: 3 }]);
+  });
+});
+
+describe("session", () => {
+  it("is read from the signed cookie, not from the database, on each request", async () => {
+    const auth = createAuth(env, db);
+    const signedUp = await auth.handler(
+      new Request(`${env.BETTER_AUTH_URL}/sign-up/email`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin: env.CORS_ORIGIN,
+          "x-forwarded-for": "203.0.113.8",
+        },
+        body: JSON.stringify({ name: "Ada", email: "ada@example.test", password: "a-long-password" }),
+      }),
+    );
+    const cookie = signedUp.headers
+      .getSetCookie()
+      .map((c) => c.split(";")[0])
+      .join("; ");
+    // Without the row the database could no longer confirm the session; the cookie still does.
+    await db.delete(session);
+    const found = await auth.api.getSession({ headers: new Headers({ cookie }) });
+    expect(found?.user.email).toBe("ada@example.test");
   });
 });

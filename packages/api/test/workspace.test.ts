@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 
 import type { Database } from "@vehicle-monitoring/db";
-import { incidents } from "@vehicle-monitoring/db/schema/voc";
+import { incidents, manufacturingTickets, partRequests } from "@vehicle-monitoring/db/schema/voc";
 import { webhookDeliveries } from "@vehicle-monitoring/db/schema/workspace";
 import {
   type AlertReport,
@@ -373,19 +373,38 @@ describe("public API", () => {
 });
 
 describe("maintenance", () => {
-  it("clears demos untouched for a week, and never a workspace", async () => {
-    const [idle, active] = [crypto.randomUUID(), crypto.randomUUID()];
+  it("clears demos untouched for a week, but never a workspace or a demo waiting for a part", async () => {
+    const [idle, active, waiting] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
     for (const demoSessionId of [idle, active, workspaceId])
       await ada.fleet.reportIncident({ demoSessionId, ...fault() });
+    await anonymous.fleet.reportIncident({ demoSessionId: waiting, ...fault(), dtc: "P0118" });
     const old = new Date(Date.now() - 8 * 86_400_000);
     await db
       .update(incidents)
       .set({ createdAt: old })
-      .where(inArray(incidents.demoSessionId, [idle, workspaceId]));
+      .where(inArray(incidents.demoSessionId, [idle, workspaceId, waiting]));
+    const [request] = await db
+      .update(partRequests)
+      .set({ createdAt: old, updatedAt: old })
+      .where(eq(partRequests.demoSessionId, waiting))
+      .returning();
+    // Ordered eight days ago and due in two, as a 10-day manufacturing order is.
+    await db.insert(manufacturingTickets).values({
+      demoSessionId: waiting,
+      partRequestId: request!.id,
+      reference: "MFG-TEST",
+      vin: request!.vin,
+      sku: request!.sku,
+      partName: request!.partName,
+      garageId: "test-garage",
+      dueAt: new Date(Date.now() + 2 * 86_400_000),
+      createdAt: old,
+    });
 
     expect(await pruneExpired(db)).toEqual({ demosCleared: 1 });
     expect(await anonymous.fleet.listIncidents({ demoSessionId: idle })).toEqual([]);
     expect(await anonymous.fleet.listIncidents({ demoSessionId: active })).toHaveLength(1);
+    expect(await anonymous.fleet.listIncidents({ demoSessionId: waiting })).toHaveLength(1);
     expect(await ada.fleet.listIncidents(scope)).toHaveLength(1);
   });
 });

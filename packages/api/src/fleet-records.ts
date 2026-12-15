@@ -44,13 +44,17 @@ export const DEMO_RETENTION_DAYS = 7;
 /** Demos cleared per call, so one run stays well inside a function's time limit. */
 const DEMO_BATCH = 500;
 
-/** When each demo last wrote something. Child rows (steps, tickets) never outlive their parent. */
+/**
+ * When each demo was last active. A request's last change, a manufacturing due date or a booked
+ * slot can lie after its rows were written, and a demo waiting for one is still in use.
+ */
 const lastWrites = sql`
   select ${incidents.demoSessionId} as id, max(${incidents.createdAt}) as at from ${incidents} group by 1
   union all select ${otaRollouts.demoSessionId}, max(${otaRollouts.createdAt}) from ${otaRollouts} group by 1
   union all select ${otaApprovals.demoSessionId}, max(${otaApprovals.createdAt}) from ${otaApprovals} group by 1
-  union all select ${garageOrders.demoSessionId}, max(${garageOrders.createdAt}) from ${garageOrders} group by 1
-  union all select ${partRequests.demoSessionId}, max(${partRequests.createdAt}) from ${partRequests} group by 1
+  union all select ${garageOrders.demoSessionId}, max(greatest(${garageOrders.createdAt}, ${garageOrders.slot})) from ${garageOrders} group by 1
+  union all select ${partRequests.demoSessionId}, max(${partRequests.updatedAt}) from ${partRequests} group by 1
+  union all select ${manufacturingTickets.demoSessionId}, max(${manufacturingTickets.dueAt}) from ${manufacturingTickets} group by 1
   union all select ${healthPassports.demoSessionId}, max(${healthPassports.issuedAt}) from ${healthPassports} group by 1
   union all select ${hazardZones.demoSessionId}, max(${hazardZones.createdAt}) from ${hazardZones} group by 1
   union all select ${liveTelemetry.demoSessionId}, max(${liveTelemetry.receivedAt}) from ${liveTelemetry} group by 1

@@ -1,6 +1,7 @@
 import { createHmac } from "node:crypto";
 
 import type { Database } from "@vehicle-monitoring/db";
+import { incidents } from "@vehicle-monitoring/db/schema/voc";
 import { webhookDeliveries } from "@vehicle-monitoring/db/schema/workspace";
 import {
   type AlertReport,
@@ -10,10 +11,11 @@ import {
   DRIVER_VEHICLE_ID,
   HOME_METRO,
 } from "@vehicle-monitoring/voc-core";
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { createRateLimiter } from "../src/api-keys";
+import { pruneExpired } from "../src/fleet-records";
 import type { Context } from "../src/context";
 import { ingestTelemetry } from "../src/ingest";
 import { handleRest, openApiDocument, ROUTES } from "../src/rest";
@@ -367,5 +369,23 @@ describe("public API", () => {
     expect([wait("a"), wait("a"), wait("a"), wait("b")]).toEqual([0, 0, 60, 0]);
     now = 60_000;
     expect(wait("a")).toBe(0);
+  });
+});
+
+describe("maintenance", () => {
+  it("clears demos untouched for a week, and never a workspace", async () => {
+    const [idle, active] = [crypto.randomUUID(), crypto.randomUUID()];
+    for (const demoSessionId of [idle, active, workspaceId])
+      await ada.fleet.reportIncident({ demoSessionId, ...fault() });
+    const old = new Date(Date.now() - 8 * 86_400_000);
+    await db
+      .update(incidents)
+      .set({ createdAt: old })
+      .where(inArray(incidents.demoSessionId, [idle, workspaceId]));
+
+    expect(await pruneExpired(db)).toEqual({ demosCleared: 1 });
+    expect(await anonymous.fleet.listIncidents({ demoSessionId: idle })).toEqual([]);
+    expect(await anonymous.fleet.listIncidents({ demoSessionId: active })).toHaveLength(1);
+    expect(await ada.fleet.listIncidents(scope)).toHaveLength(1);
   });
 });

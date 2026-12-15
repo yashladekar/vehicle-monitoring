@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 
+import { pruneExpired } from "@vehicle-monitoring/api/fleet-records";
 import { ingestTelemetry } from "@vehicle-monitoring/api/ingest";
 import { handleRest, openApiDocument, REST_PREFIX, ROUTES } from "@vehicle-monitoring/api/rest";
 import { hashToken } from "@vehicle-monitoring/api/secrets";
@@ -64,12 +65,20 @@ export async function publicApi(app: FastifyInstance) {
     }
   });
 
-  /** Call it from any scheduler. Without one, webhooks are retried when the next event is sent. */
-  app.post("/api/maintenance", async (request, reply) => {
-    const given = request.headers.authorization?.replace(/^Bearer /i, "") ?? "";
-    if (!ENV.MAINTENANCE_SECRET || !sameSecret(given, ENV.MAINTENANCE_SECRET))
-      return reply.status(404).send({ error: { code: "NOT_FOUND", message: "Not found" } });
-    await pruneEvents(db);
-    return dispatchWebhooks(db, baseContext);
+  /**
+   * The Vercel cron in vercel.json calls it with GET; any other scheduler may POST. Without one,
+   * webhooks are retried when the next event is sent, and old demos and sign-ins are never removed.
+   */
+  app.route({
+    method: ["GET", "POST"],
+    url: "/api/maintenance",
+    handler: async (request, reply) => {
+      const given = request.headers.authorization?.replace(/^Bearer /i, "") ?? "";
+      if (!ENV.MAINTENANCE_SECRET || !sameSecret(given, ENV.MAINTENANCE_SECRET))
+        return reply.status(404).send({ error: { code: "NOT_FOUND", message: "Not found" } });
+      await pruneEvents(db);
+      const pruned = await pruneExpired(db);
+      return { ...(await dispatchWebhooks(db, baseContext)), ...pruned };
+    },
   });
 }

@@ -111,7 +111,7 @@ curl http://localhost:3000/api/v1/incidents -H "Authorization: Bearer voc_…"
 
 - Signed calls follow [Standard Webhooks](https://www.standardwebhooks.com): check `webhook-signature` with the secret shown once when you add the webhook.
 - A call that fails is tried again after 1, 5 and 30 minutes, 2 hours and 12 hours. The same event can arrive twice, so ignore a `webhook-id` you have already handled.
-- The server runs no timers. Retries go out with the next event, so for quiet workspaces set `MAINTENANCE_SECRET` and have any scheduler call `POST /api/maintenance` with `Authorization: Bearer <secret>` every few minutes. That call also deletes old events.
+- The server runs no timers. Retries go out with the next event. `vercel.json` has a daily cron for `/api/maintenance`, which also deletes old events, demos untouched for 7 days and expired sign-ins and invitations. Set `CRON_SECRET` (16+ characters) in the Vercel project to turn it on. On a paid plan, run it every few minutes so quiet workspaces get their retries sooner. Any other scheduler can call it with `Authorization: Bearer <secret>`.
 - Addresses on private networks are refused. For local testing set `ALLOW_PRIVATE_WEBHOOKS=true`, never on a server.
 
 To add a REST call, add an entry to `ROUTES` in `packages/api/src/rest.ts`; the OpenAPI description follows by itself. To add a webhook format, such as Teams, add it to `FORMATS` in `packages/api/src/webhooks.ts` and to `WEBHOOK_FORMATS` in `packages/voc-core/src/workspace.ts`.

@@ -34,6 +34,7 @@
       }
     }
   },
+  "crons": [{ "path": "/api/maintenance", "schedule": "0 4 * * *" }],
   "rewrites": [
     {
       "source": "/api/(.*)",

@@ -7,11 +7,16 @@ import {
   HERO_FLEET,
   HOME_METRO,
 } from "@vehicle-monitoring/voc-core";
+import { healthPassports, incidents } from "@vehicle-monitoring/db/schema/voc";
+import { count, eq } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 
+import { MAX_DEMO_INCIDENTS } from "../src/routers/fleet";
+import { MAX_DEMO_PASSPORTS } from "../src/routers/vehicle";
 import { type Caller, createCaller, testDb } from "./setup";
 
 let api: Caller;
+let db: Awaited<ReturnType<typeof testDb>>;
 let demoSessionId: string;
 
 const district = childClusters(HOME_METRO).reduce((a, b) => (a.vehicles > b.vehicles ? a : b));
@@ -19,7 +24,8 @@ const cell = childClusters(district.cell)[0]!.cell;
 const parked = { gear: "P" as const, speedKph: 0 };
 
 beforeAll(async () => {
-  api = createCaller({ db: await testDb(), session: null });
+  db = await testDb();
+  api = createCaller({ db, session: null });
 }, 60_000);
 beforeEach(() => {
   demoSessionId = crypto.randomUUID();
@@ -103,6 +109,15 @@ describe("fleet", () => {
       await api.fleet.closeIncident({ demoSessionId, id: incidentId });
       expect(await api.service.listOpenOrders({ demoSessionId })).toEqual([]);
     }
+  });
+
+  it("caps how many faults one demo keeps", async () => {
+    await report(DRIVER_VEHICLE_ID, "P0118");
+    const [first] = await db.select().from(incidents).where(eq(incidents.demoSessionId, demoSessionId));
+    await db.insert(incidents).values(
+      Array.from({ length: MAX_DEMO_INCIDENTS - 1 }, () => ({ ...first!, id: crypto.randomUUID() })),
+    );
+    await expect(report(DRIVER_VEHICLE_ID, "P0118")).rejects.toThrow(`up to ${MAX_DEMO_INCIDENTS}`);
   });
 
   it("stores a waterlogged road", async () => {
@@ -352,5 +367,26 @@ describe("service", () => {
     const history = await api.vehicle.inspect({ demoSessionId, vehicleId });
     expect(history.passport?.id).toBe(passport.id);
     expect(history.orders[0]?.status).toBe("completed");
+  });
+
+  it("keeps only the newest passports of a demo car", async () => {
+    const vehicleId = DRIVER_VEHICLE_ID;
+    const issue = () =>
+      api.vehicle.issuePassport({
+        demoSessionId,
+        vehicleId,
+        wear: { brakePads: 0.3, tyres: 0.4, battery: 0.2, coolingValve: 0.02 },
+        dtcs: [],
+        odometerKm: 41_000,
+        firmware: "4.2.1",
+      });
+    for (let i = 0; i < MAX_DEMO_PASSPORTS; i++) await issue();
+    const latest = await issue();
+    const [kept] = await db
+      .select({ total: count() })
+      .from(healthPassports)
+      .where(eq(healthPassports.demoSessionId, demoSessionId));
+    expect(kept?.total).toBe(MAX_DEMO_PASSPORTS);
+    expect((await api.vehicle.inspect({ demoSessionId, vehicleId })).passport?.id).toBe(latest.id);
   });
 });

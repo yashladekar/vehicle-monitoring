@@ -1,11 +1,7 @@
 import {
   garageOrders,
-  geofences,
   hazardZones,
-  healthPassports,
   incidents,
-  liveTelemetry,
-  otaApprovals,
   otaRollouts,
 } from "@vehicle-monitoring/db/schema/voc";
 import {
@@ -27,8 +23,11 @@ import { and, count, desc, eq, sql } from "drizzle-orm";
 import { getResolution } from "h3-js";
 import { z } from "zod";
 
-import { demoProcedure, requireVehicle, vehicleProcedure } from "../demo";
-import { router } from "../index";
+import { record } from "../events";
+import { clearFleetRecords } from "../fleet-records";
+import { publicProcedure, router } from "../index";
+import { cancelForIncident, openPartRequest } from "../parts";
+import { requirePermission, requireVehicle, scopedProcedure, vehicleProcedure } from "../scope";
 import { liveIncidents } from "../traffic";
 
 const clusterInput = z
@@ -50,7 +49,7 @@ const clusterInput = z
 
 export const fleetRouter = router({
   /** Background fleet per hexagon, joined with this session's open faults and patched zones. */
-  getClusters: demoProcedure.input(clusterInput).query(async ({ ctx, input }) => {
+  getClusters: scopedProcedure.input(clusterInput).query(async ({ ctx, input }) => {
     const base = input.parent
       ? childClusters(input.parent, input.home)
       : metroClusters(input.home);
@@ -94,7 +93,7 @@ export const fleetRouter = router({
     }));
   }),
 
-  listIncidents: demoProcedure
+  listIncidents: scopedProcedure
     .input(z.object({ limit: z.number().int().min(1).max(100).default(30) }))
     .query(({ ctx, input }) =>
       ctx.db
@@ -124,48 +123,83 @@ export const fleetRouter = router({
           code: "BAD_REQUEST",
           message: `${input.dtc} does not apply to ${vehicle.powertrain} vehicles`,
         });
-      await ctx.db
-        .insert(incidents)
-        .values({
-          ...input,
-          severity: definition.severity,
-          district: parentCell(input.cell, H3_RES.district),
-        })
-        .onConflictDoNothing();
+      await ctx.db.transaction(async (tx) => {
+        const [opened] = await tx
+          .insert(incidents)
+          .values({
+            ...input,
+            severity: definition.severity,
+            district: parentCell(input.cell, H3_RES.district),
+          })
+          .onConflictDoNothing()
+          .returning();
+        if (opened)
+          await record(
+            tx,
+            ctx.scope,
+            {
+              type: "incident.opened",
+              data: {
+                incidentId: opened.id,
+                vehicleId: opened.vehicleId,
+                dtc: opened.dtc,
+                title: definition.title,
+                severity: opened.severity,
+                cell: opened.cell,
+                speedKph: opened.speedKph,
+              },
+            },
+            ...(await openPartRequest(tx, ctx.scope, {
+              vehicleId: vehicle.id,
+              vin: vehicle.vin,
+              incidentId: opened.id,
+              dtc: input.dtc,
+            })),
+          );
+      });
       return { id: input.id };
     }),
 
   /** For faults that clear without an OTA or garage visit, such as restarting a scenario. */
-  closeIncident: demoProcedure.input(z.object({ id: z.uuid() })).mutation(async ({ ctx, input }) => {
-    await ctx.db
-      .update(incidents)
-      .set({ status: "resolved", resolvedAt: new Date() })
-      .where(
-        and(
-          eq(incidents.id, input.id),
-          eq(incidents.demoSessionId, input.demoSessionId),
-          sql`${incidents.status} <> 'resolved'`,
-        ),
-      );
-    // The repair is no longer needed, and an open booking would block the next one.
-    await ctx.db
-      .update(garageOrders)
-      .set({ status: "cancelled" })
-      .where(
-        and(
-          eq(garageOrders.incidentId, input.id),
-          eq(garageOrders.demoSessionId, input.demoSessionId),
-          eq(garageOrders.status, "booked"),
-        ),
-      );
-    return { ok: true };
-  }),
+  closeIncident: scopedProcedure.input(z.object({ id: z.uuid() })).mutation(({ ctx, input }) =>
+    ctx.db.transaction(async (tx) => {
+      const [closed] = await tx
+        .update(incidents)
+        .set({ status: "resolved", resolvedAt: new Date() })
+        .where(
+          and(
+            eq(incidents.id, input.id),
+            eq(incidents.demoSessionId, input.demoSessionId),
+            sql`${incidents.status} <> 'resolved'`,
+          ),
+        )
+        .returning({ vehicleId: incidents.vehicleId, dtc: incidents.dtc });
+      // The repair is no longer needed, and an open booking would block the next one.
+      await tx
+        .update(garageOrders)
+        .set({ status: "cancelled" })
+        .where(
+          and(
+            eq(garageOrders.incidentId, input.id),
+            eq(garageOrders.demoSessionId, input.demoSessionId),
+            eq(garageOrders.status, "booked"),
+          ),
+        );
+      await cancelForIncident(tx, ctx.scope, input.id);
+      if (closed)
+        await record(tx, ctx.scope, {
+          type: "incident.resolved",
+          data: { incidentId: input.id, ...closed },
+        });
+      return { ok: true };
+    }),
+  ),
 
   /**
    * Accidents and roadworks around a place, from TomTom when the server has a key. The demo city
-   * does not exist, so without a centre they are always simulated.
+   * does not exist, so without a centre they are always simulated. Nobody's records are involved.
    */
-  liveIncidents: demoProcedure
+  liveIncidents: publicProcedure
     .input(
       z.object({
         centre: z
@@ -189,7 +223,7 @@ export const fleetRouter = router({
       };
     }),
 
-  listHazards: demoProcedure.query(({ ctx, input }) =>
+  listHazards: scopedProcedure.query(({ ctx, input }) =>
     ctx.db
       .select()
       .from(hazardZones)
@@ -199,36 +233,41 @@ export const fleetRouter = router({
   ),
 
   /** A second report in the same cell raises the confirmation count instead of duplicating. */
-  reportHazard: demoProcedure
+  reportHazard: scopedProcedure
     .input(z.object({ hazard: hazardSchema }))
-    .mutation(async ({ ctx, input: { demoSessionId, hazard } }) => {
-      await requireVehicle(ctx.db, hazard.reportedBy);
-      const [row] = await ctx.db
-        .insert(hazardZones)
-        .values({ ...hazard, demoSessionId })
-        .onConflictDoUpdate({
-          target: [hazardZones.demoSessionId, hazardZones.cell, hazardZones.kind],
-          set: { confirmations: sql`${hazardZones.confirmations} + 1` },
-        })
-        .returning({ id: hazardZones.id, confirmations: hazardZones.confirmations });
-      return row!;
-    }),
+    .mutation(({ ctx, input: { demoSessionId, hazard } }) =>
+      ctx.db.transaction(async (tx) => {
+        await requireVehicle(tx, hazard.reportedBy);
+        const [row] = await tx
+          .insert(hazardZones)
+          .values({ ...hazard, demoSessionId })
+          .onConflictDoUpdate({
+            target: [hazardZones.demoSessionId, hazardZones.cell, hazardZones.kind],
+            set: { confirmations: sql`${hazardZones.confirmations} + 1` },
+          })
+          .returning({ id: hazardZones.id, confirmations: hazardZones.confirmations });
+        await record(tx, ctx.scope, {
+          type: "hazard.reported",
+          data: {
+            hazardId: row!.id,
+            kind: hazard.kind,
+            lat: hazard.lat,
+            lng: hazard.lng,
+            vehicleId: hazard.reportedBy,
+            confirmations: row!.confirmations,
+          },
+        });
+        return row!;
+      }),
+    ),
 
-  /** Clears only this session's records. */
-  resetDemo: demoProcedure.mutation(async ({ ctx, input }) => {
-    await ctx.db.transaction(async (tx) => {
-      for (const table of [
-        otaRollouts,
-        otaApprovals,
-        garageOrders,
-        healthPassports,
-        hazardZones,
-        liveTelemetry,
-        geofences,
-        incidents,
-      ])
-        await tx.delete(table).where(eq(table.demoSessionId, input.demoSessionId));
+  /** Clears only this scope's records. In a workspace they belong to everyone, so only an owner may. */
+  resetDemo: scopedProcedure.mutation(({ ctx, input }) => {
+    requirePermission(ctx.scope, "manage");
+    return ctx.db.transaction(async (tx) => {
+      await clearFleetRecords(tx, input.demoSessionId);
+      await record(tx, ctx.scope, { type: "workspace.reset", data: {} });
+      return { ok: true };
     });
-    return { ok: true };
   }),
 });

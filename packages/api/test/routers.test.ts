@@ -1,7 +1,3 @@
-import { fileURLToPath } from "node:url";
-
-import { PGlite } from "@electric-sql/pglite";
-import type { Database } from "@vehicle-monitoring/db";
 import {
   canarySize,
   childClusters,
@@ -11,15 +7,11 @@ import {
   HERO_FLEET,
   HOME_METRO,
 } from "@vehicle-monitoring/voc-core";
-import { drizzle } from "drizzle-orm/pglite";
-import { migrate } from "drizzle-orm/pglite/migrator";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { t } from "../src/index";
-import { appRouter } from "../src/routers/index";
+import { type Caller, createCaller, testDb } from "./setup";
 
-const createCaller = t.createCallerFactory(appRouter);
-let api: ReturnType<typeof createCaller>;
+let api: Caller;
 let demoSessionId: string;
 
 const district = childClusters(HOME_METRO).reduce((a, b) => (a.vehicles > b.vehicles ? a : b));
@@ -27,12 +19,7 @@ const cell = childClusters(district.cell)[0]!.cell;
 const parked = { gear: "P" as const, speedKph: 0 };
 
 beforeAll(async () => {
-  // The same committed migrations that production runs, on an in-process Postgres.
-  const db = drizzle({ client: new PGlite() });
-  await migrate(db, {
-    migrationsFolder: fileURLToPath(new URL("../../db/src/migrations", import.meta.url)),
-  });
-  api = createCaller({ db: db as unknown as Database, session: null });
+  api = createCaller({ db: await testDb(), session: null });
 }, 60_000);
 beforeEach(() => {
   demoSessionId = crypto.randomUUID();
@@ -332,15 +319,15 @@ describe("service", () => {
       garageId: garage.id,
       slot: garage.slots[0]!,
     };
-    const order = await api.service.bookOrder(booking);
-    expect(order.status).toBe("booked");
-    await expect(api.service.bookOrder(booking)).rejects.toThrow("no longer available");
-    await expect(
-      api.service.bookOrder({ ...booking, slot: garage.slots[1]! }),
-    ).rejects.toThrow("already booked");
     await expect(
       api.service.bookOrder({ ...booking, garageId: garages.at(-1)!.id }),
     ).rejects.toThrow("in stock");
+    const order = await api.service.bookOrder(booking);
+    expect(order.status).toBe("booked");
+    await expect(api.service.bookOrder(booking)).rejects.toThrow("already booked");
+    await expect(
+      api.service.bookOrder({ ...booking, slot: garage.slots[1]! }),
+    ).rejects.toThrow("already booked");
 
     const after = await api.service.findGarages(query);
     const same = after.garages.find((g) => g.id === garage.id)!;

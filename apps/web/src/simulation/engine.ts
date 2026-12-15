@@ -280,6 +280,7 @@ export class SimulationEngine {
   private hazards: Hazard[] = [];
   private scenario: ScenarioState | null = null;
   private rollout: (RolloutState & { elapsed: number; version: string }) | null = null;
+  private backgroundActivity = true;
   private nextFaultAt = 5;
   private nextHazardAt = 9;
   private bytesPerSec = 0;
@@ -584,6 +585,20 @@ export class SimulationEngine {
           this.completeStep("breakdown", "serviced");
         break;
       }
+      case "fault_cleared": {
+        const car = this.byId.get(command.vehicleId);
+        if (!car) break;
+        if (command.version) car.firmware = command.version;
+        if (command.dtc === "U0100" && car.attackKind === "flood") {
+          car.attackFor = null;
+          car.quarantined = false;
+        }
+        if (!car.dtcs.includes(command.dtc)) break;
+        car.serviceBooked = false;
+        this.clearFault(car, command.dtc);
+        this.event("info", car, `${command.dtc} was cleared by someone else in this workspace`);
+        break;
+      }
       case "restore":
         this.restore(command);
         break;
@@ -633,6 +648,9 @@ export class SimulationEngine {
         break;
       case "live":
         this.receiveLive(command);
+        break;
+      case "background_activity":
+        this.backgroundActivity = command.enabled;
         break;
       case "init":
       case "speed":
@@ -2042,6 +2060,7 @@ export class SimulationEngine {
 
   private spawnBackgroundActivity() {
     this.bytesPerSec *= 1 - STEP_S / 3;
+    if (!this.backgroundActivity) return;
     const free = this.cars.filter((c) => c.role === "free");
 
     if (this.timeS >= this.nextFaultAt) {

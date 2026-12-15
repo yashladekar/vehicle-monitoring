@@ -6,7 +6,7 @@ import { toast } from "sonner";
 
 import type { TelemetryMode, VehicleState } from "@/simulation/protocol";
 import { simulation } from "@/simulation/store";
-import { serverUrl } from "@/utils/trpc";
+import { serverUrl } from "@/lib/server-url";
 
 import { useVoc } from "./voc-provider";
 
@@ -56,20 +56,28 @@ export function TelemetrySource({ vehicle, mode }: { vehicle: VehicleState; mode
 }
 
 function LiveSetup({ vehicle }: { vehicle: VehicleState }) {
-  const { demoSessionId, liveLink, setLiveLink } = useVoc();
+  const { demoSessionId, workspace, liveLink, setLiveLink } = useVoc();
   const listening = liveLink !== "off";
-  const request = {
-    url: `${serverUrl()}/telemetry/ingest`,
-    body: { demoSessionId, vehicleId: vehicle.id, obd: { "0D": 42, "0C": 1850, "11": 17 } },
-  };
+  const reading = { vehicleId: vehicle.id, obd: { "0D": 42, "0C": 1850, "11": 17 } };
+  const request = workspace
+    ? {
+        url: `${serverUrl()}/v1/telemetry`,
+        headers: "Authorization: Bearer <your API key>\n",
+        body: reading,
+        hint: "Put in a key with the telemetry permission. Owners create keys in the workspace settings.",
+      }
+    : {
+        url: `${serverUrl()}/telemetry/ingest`,
+        headers: "",
+        body: { demoSessionId, ...reading },
+        hint: "Its session ID lets anyone send data to this page, so keep it private.",
+      };
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(
-        `POST ${request.url}\nContent-Type: application/json\n\n${JSON.stringify(request.body, null, 2)}\n`,
+        `POST ${request.url}\n${request.headers}Content-Type: application/json\n\n${JSON.stringify(request.body, null, 2)}\n`,
       );
-      toast.success("Example request copied", {
-        description: "Its session ID lets anyone send data to this page, so keep it private.",
-      });
+      toast.success("Example request copied", { description: request.hint });
     } catch {
       toast.error("The browser blocked copying");
     }

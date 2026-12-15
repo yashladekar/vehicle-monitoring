@@ -2,6 +2,8 @@
 
 import { useQueryClient } from "@tanstack/react-query";
 import { TRPCClientError } from "@trpc/client";
+import type { inferRouterOutputs } from "@trpc/server";
+import type { AppRouter } from "@vehicle-monitoring/api/routers/index";
 import {
   ALL_APPROVAL_ROLES,
   APPROVAL_ROLES,
@@ -20,20 +22,27 @@ import {
   missingApprovals,
   OTA_TARGET_VERSION,
   pointToCell,
+  WORKSPACE_EVENTS,
+  type WorkspaceEvent,
+  type WorkspaceEventType,
+  workspaceCan,
 } from "@vehicle-monitoring/voc-core";
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 
+import { loadDemoSession } from "@/lib/demo-session";
+import type { Workspace } from "@/lib/workspace";
 import type { Place, ScenarioId, SimMessage } from "@/simulation/protocol";
 import { simulation } from "@/simulation/store";
 import { useTRPC, useTRPCClient } from "@/utils/trpc";
 
 import { createLiveLink, type LiveLinkStatus } from "./live-link";
 import { createSocLink } from "./soc-link";
+import { createWorkspaceLink } from "./workspace-link";
 
 export type Persona = "fleet" | "driver";
 /** The left-hand workspace in Fleet Command. */
-export type Panel = "faults" | "security" | "zones" | "upkeep" | "releases";
+export type Panel = "faults" | "security" | "zones" | "upkeep" | "parts" | "releases";
 export type Approval = { role: ApprovalRole; approver: string; createdAt: Date };
 export type ApiStatus = "connecting" | "online" | "offline";
 
@@ -49,7 +58,12 @@ export type Booking = {
 };
 
 type VocContextValue = {
+  /** Whose records this page works on: the workspace's id, or this browser's own demo session. */
   demoSessionId: string;
+  /** Null in the anonymous demo. */
+  workspace: Workspace | null;
+  /** False for a workspace viewer, who can see everything and change nothing. */
+  canWrite: boolean;
   persona: Persona;
   setPersona: (persona: Persona) => void;
   selectedId: string | null;
@@ -62,7 +76,7 @@ type VocContextValue = {
   /** Both roles have signed the current release. */
   released: boolean;
   approve: (role: ApprovalRole, approver: string) => Promise<void>;
-  /** Signs every open role with its stand-in demo name. */
+  /** Signs every open role with its stand-in demo name. In a workspace it shows who has to sign. */
   approveAsDemo: () => Promise<void>;
   addZone: (zone: Geofence) => Promise<void>;
   removeZone: (id: string) => Promise<void>;
@@ -93,22 +107,23 @@ export function useVoc() {
   return value;
 }
 
-const SESSION_KEY = "voc-demo-session";
+/** Changes by other people that are worth a message. Faults and hazards show on the map already. */
+const ANNOUNCED = new Set<WorkspaceEventType>([
+  "release.approved",
+  "rollout.started",
+  "rollout.promoted",
+  "rollout.rolled_back",
+  "service.booked",
+  "service.completed",
+  "parts.approved",
+  "parts.ticket_raised",
+  "parts.ticket_fulfilled",
+  "geofence.created",
+  "geofence.removed",
+  "workspace.reset",
+]);
 
-/** Each place keeps its own history, so faults saved in one city never appear in another. */
-function loadDemoSession(place: Place | null) {
-  const key = place ? `${SESSION_KEY}:${place.id}` : SESSION_KEY;
-  try {
-    const stored = localStorage.getItem(key);
-    if (stored) return stored;
-    const id = crypto.randomUUID();
-    localStorage.setItem(key, id);
-    return id;
-  } catch {
-    // Storage can be blocked; the demo then simply forgets its history on reload.
-    return crypto.randomUUID();
-  }
-}
+const text = (value: unknown) => (typeof value === "string" ? value : "");
 
 /** True when the API answered and rejected the request, rather than being down or broken. */
 const isRejection = (error: unknown): error is TRPCClientError<never> =>
@@ -116,12 +131,25 @@ const isRejection = (error: unknown): error is TRPCClientError<never> =>
   typeof (error.data as { httpStatus?: number } | undefined)?.httpStatus === "number" &&
   (error.data as unknown as { httpStatus: number }).httpStatus < 500;
 
+type SavedIncident = inferRouterOutputs<AppRouter>["fleet"]["listIncidents"][number];
+
 /** Rendered only in the browser, because it owns the worker and the stored demo session. */
-export function VocProvider({ place, children }: { place: Place | null; children: React.ReactNode }) {
+export function VocProvider({
+  place,
+  workspace,
+  children,
+}: {
+  place: Place | null;
+  workspace: Workspace | null;
+  children: React.ReactNode;
+}) {
   const trpc = useTRPC();
   const client = useTRPCClient();
   const queryClient = useQueryClient();
-  const [demoSessionId] = useState(() => loadDemoSession(place));
+  const [demoSessionId] = useState(() => workspace?.id ?? loadDemoSession(place?.id));
+  const canWrite = !workspace || workspaceCan(workspace.role, "operate");
+  const canReset = !workspace || workspaceCan(workspace.role, "manage");
+  const shared = workspace !== null;
   const [persona, setPersonaState] = useState<Persona>("fleet");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [api, setApi] = useState<ApiStatus>("connecting");
@@ -154,6 +182,7 @@ export function VocProvider({ place, children }: { place: Place | null; children
         queryClient.invalidateQueries({ queryKey: trpc.vehicle.inspect.queryKey() }),
         queryClient.invalidateQueries({ queryKey: trpc.service.findGarages.queryKey() }),
         queryClient.invalidateQueries({ queryKey: trpc.ota.list.queryKey() }),
+        queryClient.invalidateQueries({ queryKey: trpc.parts.list.queryKey() }),
       ]);
 
     /** Runs a write and keeps the header's connection badge honest. */
@@ -167,11 +196,16 @@ export function VocProvider({ place, children }: { place: Place | null; children
         throw error;
       }
     }
-    /** For background writes: the badge already shows that history is not being saved. */
-    const saveQuietly = (request: Promise<unknown>) =>
-      save(request).then(refresh, (error: unknown) => {
-        if (isRejection(error)) console.error(error);
-      });
+    /**
+     * For background writes: the badge already shows that history is not being saved. A viewer's
+     * simulation runs like any other, but what happens in it stays on their page.
+     */
+    const saveQuietly = (request: () => Promise<unknown>) =>
+      canWrite
+        ? save(request()).then(refresh, (error: unknown) => {
+            if (isRejection(error)) console.error(error);
+          })
+        : Promise.resolve();
 
     const reportToSoc = createSocLink({
       push: (alerts) => save(client.security.sync.mutate({ demoSessionId, alerts })),
@@ -192,6 +226,116 @@ export function VocProvider({ place, children }: { place: Place | null; children
       onStatus: setLiveLink,
     });
 
+    const loadBookings = async () => {
+      const orders = await client.service.listOpenOrders.query({ demoSessionId });
+      setBookings(
+        orders.flatMap((o) => {
+          const dtc = dtcCodeSchema.safeParse(o.dtc);
+          return dtc.success ? [{ ...o, dtc: dtc.data, slot: new Date(o.slot) }] : [];
+        }),
+      );
+    };
+
+    /** Puts saved faults on the cars and in the feed. Those already there are left alone. */
+    const showFaults = (incidents: SavedIncident[]) => {
+      const faults = incidents.flatMap((row) => {
+        const dtc = dtcCodeSchema.safeParse(row.dtc);
+        return dtc.success && row.status !== "resolved" ? [{ ...row, dtc: dtc.data }] : [];
+      });
+      simulation.restoreIncidents(
+        faults.map((f) => ({
+          id: f.id,
+          vehicleId: f.vehicleId,
+          dtc: f.dtc,
+          severity: f.severity,
+          cell: f.cell,
+          district: f.district,
+          timeS: 0,
+          speedKph: f.speedKph,
+          busLoadPct: f.busLoadPct,
+          status: f.status,
+        })),
+      );
+      return faults.map((f) => ({
+        vehicleId: f.vehicleId,
+        dtc: f.dtc,
+        scheduled: f.status === "scheduled",
+      }));
+    };
+
+    const clearPage = () => {
+      simulation.send({ type: "reset" });
+      zones = [];
+      setSigned([]);
+      setBookings([]);
+      setPersonaState("fleet");
+      select(null);
+    };
+
+    /** Repeats on this page what others did. Doing it twice changes nothing. */
+    const applyChanges = async (events: WorkspaceEvent[]) => {
+      const has = (...types: WorkspaceEventType[]) => events.some((e) => types.includes(e.type));
+      const of = (type: WorkspaceEventType) => events.filter((e) => e.type === type);
+      const scope = { demoSessionId };
+      // Read first, so a failure leaves the page as it was and the same changes are tried again.
+      const opened = new Set(of("incident.opened").map((e) => e.data.incidentId));
+      const [incidents, hazards, savedZones] = await Promise.all([
+        opened.size > 0 ? client.fleet.listIncidents.query({ ...scope, limit: 100 }) : [],
+        has("hazard.reported") ? client.fleet.listHazards.query(scope) : [],
+        has("geofence.created", "geofence.removed") ? client.geofence.list.query(scope) : null,
+        has("service.booked", "service.completed", "incident.resolved") && loadBookings(),
+        has("release.approved") && loadGovernance(),
+      ]);
+      if (has("workspace.reset")) {
+        clearPage();
+        await Promise.all([loadBookings(), loadGovernance()]);
+      }
+      if (savedZones) setZones(savedZones);
+      for (const { type, data } of events) {
+        const vehicleId = text(data.vehicleId);
+        const dtc = dtcCodeSchema.safeParse(type === "rollout.promoted" ? "U0100" : data.dtc);
+        if (!dtc.success) continue;
+        if (type === "incident.resolved" || type === "service.completed")
+          simulation.send({ type: "fault_cleared", vehicleId, dtc: dtc.data });
+        if (type === "rollout.promoted")
+          simulation.send({
+            type: "fault_cleared",
+            vehicleId,
+            dtc: dtc.data,
+            version: text(data.version),
+          });
+        if (type === "service.booked") {
+          const incident = simulation.openIncident(vehicleId, dtc.data);
+          if (incident) simulation.updateIncident(incident.id, "scheduled");
+          simulation.send({ type: "service_booked", vehicleId, dtc: dtc.data });
+        }
+      }
+      simulation.send({
+        type: "restore",
+        hazards,
+        patched: [],
+        faults: showFaults(incidents.filter((i) => opened.has(i.id))),
+      });
+      refresh();
+      const news = events.filter((e) => ANNOUNCED.has(e.type));
+      const last = news.at(-1);
+      if (last)
+        toast.info(WORKSPACE_EVENTS[last.type], {
+          description: [
+            last.actor,
+            text(last.data.vehicleId) || text(last.data.name),
+            news.length > 1 && `and ${news.length - 1} more`,
+          ]
+            .filter(Boolean)
+            .join(", "),
+        });
+    };
+
+    const others = createWorkspaceLink({
+      pull: (after) => client.workspace.events.query({ demoSessionId, after }),
+      apply: applyChanges,
+    });
+
     const loadGovernance = async () => {
       const governance = await client.ota.governance.query({ demoSessionId });
       setManifestSha256(governance.manifestSha256);
@@ -205,6 +349,11 @@ export function VocProvider({ place, children }: { place: Place | null; children
       } catch (error) {
         if (isRejection(error)) {
           toast.error("Sign-off not recorded", { description: error.message });
+          return;
+        }
+        // A signature here stands for an account, which only the backend can check.
+        if (shared) {
+          toast.error("Sign-off not recorded", { description: "The backend is unreachable." });
           return;
         }
         // Same two-person rule as the API, so working offline does not weaken it.
@@ -316,12 +465,13 @@ export function VocProvider({ place, children }: { place: Place | null; children
     const onMessage = (message: SimMessage) => {
       switch (message.type) {
         case "snapshot":
-          void reportToSoc(message.snapshot);
+          if (canWrite) void reportToSoc(message.snapshot);
           void live.poll();
+          void others.poll();
           break;
         case "incident": {
           const { id, vehicleId, dtc, cell, speedKph, busLoadPct } = message.incident;
-          const report = saveQuietly(
+          const report = saveQuietly(() =>
             client.fleet.reportIncident.mutate({
               demoSessionId,
               id,
@@ -345,17 +495,17 @@ export function VocProvider({ place, children }: { place: Place | null; children
           );
           if (incident && !(message.dtc === "U0100" && rolloutActive && !localRollout))
             void (pendingReports.get(incident.id) ?? Promise.resolve()).then(() =>
-              saveQuietly(client.fleet.closeIncident.mutate({ demoSessionId, id: incident.id })),
+              saveQuietly(() => client.fleet.closeIncident.mutate({ demoSessionId, id: incident.id })),
             );
           break;
         }
         case "hazard":
-          void saveQuietly(
+          void saveQuietly(() =>
             client.fleet.reportHazard.mutate({ demoSessionId, hazard: message.hazard }),
           );
           break;
         case "service_ticket":
-          void openTicket(message);
+          if (canWrite) void openTicket(message);
           break;
         case "canary_reported":
           void finishCanary(message);
@@ -371,53 +521,26 @@ export function VocProvider({ place, children }: { place: Place | null; children
     /** Brings back open faults, hazards, patched cars and bookings saved by this session. */
     const restore = async () => {
       const scope = { demoSessionId };
-      const [incidents, hazards, rollouts, orders, savedZones] = await save(
+      if (shared) await save(others.begin());
+      const [incidents, hazards, rollouts, savedZones] = await save(
         Promise.all([
           client.fleet.listIncidents.query({ ...scope, limit: 60 }),
           client.fleet.listHazards.query(scope),
           client.ota.list.query(scope),
-          client.service.listOpenOrders.query(scope),
           client.geofence.list.query(scope),
+          loadBookings(),
           loadGovernance(),
         ]),
       );
       setZones([...savedZones, ...zones.filter((z) => !savedZones.some((s) => s.id === z.id))]);
-      const faults = incidents.flatMap((row) => {
-        const dtc = dtcCodeSchema.safeParse(row.dtc);
-        return dtc.success && row.status !== "resolved" ? [{ ...row, dtc: dtc.data }] : [];
-      });
       simulation.send({
         type: "restore",
         hazards,
         patched: rollouts
           .filter((r) => r.stage === "promoted")
           .map((r) => ({ vehicleId: r.vehicleId, version: r.toVersion })),
-        faults: faults.map((f) => ({
-          vehicleId: f.vehicleId,
-          dtc: f.dtc,
-          scheduled: f.status === "scheduled",
-        })),
+        faults: showFaults(incidents),
       });
-      simulation.restoreIncidents(
-        faults.map((f) => ({
-          id: f.id,
-          vehicleId: f.vehicleId,
-          dtc: f.dtc,
-          severity: f.severity,
-          cell: f.cell,
-          district: f.district,
-          timeS: 0,
-          speedKph: f.speedKph,
-          busLoadPct: f.busLoadPct,
-          status: f.status,
-        })),
-      );
-      setBookings(
-        orders.flatMap((o) => {
-          const dtc = dtcCodeSchema.safeParse(o.dtc);
-          return dtc.success ? [{ ...o, dtc: dtc.data, slot: new Date(o.slot) }] : [];
-        }),
-      );
     };
 
     return {
@@ -429,6 +552,12 @@ export function VocProvider({ place, children }: { place: Place | null; children
       setLiveLink: live.setEnabled,
 
       approveAsDemo: async () => {
+        if (shared) {
+          setPersonaState("fleet");
+          setPanel("releases");
+          toast.info("Two members have to sign this release");
+          return;
+        }
         for (const role of missingApprovals(signed.map((a) => a.role)))
           await approve(role, APPROVAL_ROLES[role].demoName);
       },
@@ -554,12 +683,20 @@ export function VocProvider({ place, children }: { place: Place | null; children
       },
 
       resetDemo: async () => {
-        simulation.send({ type: "reset" });
-        zones = [];
-        setSigned([]);
-        setBookings([]);
-        setPersonaState("fleet");
-        select(null);
+        if (
+          shared &&
+          canReset &&
+          !window.confirm("This clears the saved history for everyone in this workspace. Continue?")
+        )
+          return;
+        clearPage();
+        if (!canReset) {
+          toast.info("Your simulation started over", {
+            description: "The saved history stays. Only an owner can clear it.",
+          });
+          await restore().catch(() => undefined);
+          return;
+        }
         await Promise.allSettled(pendingReports.values());
         try {
           await save(client.fleet.resetDemo.mutate({ demoSessionId }));
@@ -571,11 +708,12 @@ export function VocProvider({ place, children }: { place: Place | null; children
         }
       },
     };
-  }, [client, demoSessionId, queryClient, trpc]);
+  }, [canReset, canWrite, client, demoSessionId, queryClient, shared, trpc]);
 
   useEffect(() => {
     const unsubscribe = simulation.onMessage(actions.onMessage);
     const stop = simulation.start(place);
+    simulation.send({ type: "background_activity", enabled: canWrite });
     let cancelled = false;
     void (async () => {
       for (let attempt = 1; attempt <= 3 && !cancelled; attempt++) {
@@ -598,6 +736,8 @@ export function VocProvider({ place, children }: { place: Place | null; children
     <VocContext.Provider
       value={{
         demoSessionId,
+        workspace,
+        canWrite,
         persona,
         setPersona: actions.setPersona,
         selectedId,

@@ -29,7 +29,7 @@ const STAGE: Record<string, string> = {
 
 export function ReleasesPanel() {
   const trpc = useTRPC();
-  const { demoSessionId, approvals, manifestSha256, released } = useVoc();
+  const { demoSessionId, workspace, approvals, manifestSha256, released } = useVoc();
   const patched = useSim(
     (s) => s.snapshot?.vehicles.filter((v) => v.firmware === RELEASE_MANIFEST.version).length ?? 0,
   );
@@ -86,7 +86,8 @@ export function ReleasesPanel() {
           ))}
         </ul>
         <p className="text-xs text-muted-foreground">
-          Modelled on UNECE R156. Names are not verified in this demo.
+          Modelled on UNECE R156.{" "}
+          {workspace ? "Signatures come from member accounts." : "Names are not verified in this demo."}
         </p>
       </Section>
 
@@ -121,7 +122,9 @@ export function ReleasesPanel() {
           onClick={() =>
             downloadJson(`release-${RELEASE_MANIFEST.version}-record.json`, {
               exportedAt: new Date(),
-              note: "Simulated demo data. Approver names are not verified.",
+              note: workspace
+                ? "Simulated data. Approvers are the signed-in accounts."
+                : "Simulated demo data. Approver names are not verified.",
               manifest: RELEASE_MANIFEST,
               manifestSha256,
               approvals,
@@ -161,7 +164,7 @@ function Check({
 }
 
 function SignOff({ role }: { role: ApprovalRole }) {
-  const { approvals, approve } = useVoc();
+  const { approvals, approve, workspace } = useVoc();
   const { label, duty, demoName } = APPROVAL_ROLES[role];
   const [name, setName] = useState(demoName);
   const [busy, setBusy] = useState(false);
@@ -176,21 +179,24 @@ function SignOff({ role }: { role: ApprovalRole }) {
           onSubmit={(e) => {
             e.preventDefault();
             setBusy(true);
+            // In a workspace the server signs with the account and ignores this name.
             void approve(role, name.trim()).finally(() => setBusy(false));
           }}
         >
           <p>{duty}.</p>
           <div className="flex gap-1.5">
-            <Input
-              aria-label={`${label} approver name`}
-              value={name}
-              minLength={2}
-              maxLength={60}
-              required
-              onChange={(e) => setName(e.target.value)}
-            />
+            {!workspace && (
+              <Input
+                aria-label={`${label} approver name`}
+                value={name}
+                minLength={2}
+                maxLength={60}
+                required
+                onChange={(e) => setName(e.target.value)}
+              />
+            )}
             <Button type="submit" disabled={busy || name.trim().length < 2}>
-              Sign
+              {workspace ? "Sign with my account" : "Sign"}
             </Button>
           </div>
         </form>

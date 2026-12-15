@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import z from "zod";
 
+import { afterSignIn } from "@/lib/after-sign-in";
 import { authClient } from "@/lib/auth-client";
 
 import Loader from "./loader";
@@ -27,7 +28,7 @@ export default function SignInForm({ onSwitchToSignUp }: { onSwitchToSignUp: () 
         },
         {
           onSuccess: () => {
-            router.push("/dashboard");
+            router.push(afterSignIn());
             toast.success("Sign in successful");
           },
           onError: (error) => {

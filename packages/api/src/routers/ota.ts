@@ -21,8 +21,9 @@ import {
 import { and, asc, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 
-import { demoProcedure, isUniqueViolation, requireVehicle, vehicleProcedure } from "../demo";
+import { record } from "../events";
 import { router } from "../index";
+import { isUniqueViolation, requireVehicle, scopedProcedure, vehicleProcedure } from "../scope";
 
 const MANIFEST_SHA256 = createHash("sha256").update(JSON.stringify(RELEASE_MANIFEST)).digest("hex");
 
@@ -42,38 +43,63 @@ const currentApprovals = (db: Pick<Database, "select">, demoSessionId: string) =
     )
     .orderBy(asc(otaApprovals.createdAt));
 
+/** What other applications are told about a rollout. */
+const rolloutData = (r: typeof otaRollouts.$inferSelect) => ({
+  rolloutId: r.id,
+  vehicleId: r.vehicleId,
+  version: r.toVersion,
+  fromVersion: r.fromVersion,
+  district: r.district,
+  zoneFleet: r.zoneFleet,
+  percent: r.percent,
+  reason: r.reason,
+});
+
 export const otaRouter = router({
   /** The release under review, its content digest, and who has signed it off. */
-  governance: demoProcedure.query(async ({ ctx, input }) => ({
+  governance: scopedProcedure.query(async ({ ctx, input }) => ({
     manifest: RELEASE_MANIFEST,
     manifestSha256: MANIFEST_SHA256,
     approvals: await currentApprovals(ctx.db, input.demoSessionId),
   })),
 
-  /** Two people must sign: one name cannot cover both roles. */
-  approveRelease: demoProcedure
+  /**
+   * Two people must sign: one name cannot cover both roles. In a workspace the signature is the
+   * signed-in account, whatever name was sent, so nobody can sign for someone else.
+   */
+  approveRelease: scopedProcedure
     .input(z.object({ role: approvalRoleSchema, approver: z.string().trim().min(2).max(60) }))
-    .mutation(async ({ ctx, input }) => {
+    .mutation(async ({ ctx, input: { approver: typedName, ...input } }) => {
+      if (ctx.scope.kind === "workspace" && !ctx.session)
+        throw new TRPCError({ code: "FORBIDDEN", message: "Only a person can sign off a release." });
+      // Accounts can be renamed, so the name alone would let one person sign twice.
+      const approver = ctx.scope.kind === "workspace" ? ctx.session!.user.email : typedName;
       const given = await currentApprovals(ctx.db, input.demoSessionId);
-      const same = (name: string) => name.toLowerCase() === input.approver.toLowerCase();
+      const same = (name: string) => name.toLowerCase() === approver.toLowerCase();
       if (given.some((a) => a.role !== input.role && same(a.approver)))
         throw new TRPCError({
           code: "CONFLICT",
-          message: `${input.approver} already signed for the other role. A second person must sign.`,
+          message: `${approver} already signed for the other role. A second person must sign.`,
         });
       try {
-        await ctx.db.insert(otaApprovals).values({
-          demoSessionId: input.demoSessionId,
-          version: OTA_TARGET_VERSION,
-          manifestSha256: MANIFEST_SHA256,
-          role: input.role,
-          approver: input.approver,
+        await ctx.db.transaction(async (tx) => {
+          await tx.insert(otaApprovals).values({
+            demoSessionId: input.demoSessionId,
+            version: OTA_TARGET_VERSION,
+            manifestSha256: MANIFEST_SHA256,
+            role: input.role,
+            approver,
+          });
+          await record(tx, ctx.scope, {
+            type: "release.approved",
+            data: { version: OTA_TARGET_VERSION, role: input.role, approver },
+          });
         });
       } catch (error) {
         if (isUniqueViolation(error))
           throw new TRPCError({
             code: "CONFLICT",
-            message: `${APPROVAL_ROLES[input.role].label} or ${input.approver} has already signed this release`,
+            message: `${APPROVAL_ROLES[input.role].label} or ${approver} has already signed this release`,
           });
         throw error;
       }
@@ -132,9 +158,7 @@ export const otaRouter = router({
               .join(" and ")}`,
           });
       }
-      const [rollout] = await ctx.db
-        .insert(otaRollouts)
-        .values({
+      const values = {
           demoSessionId: input.demoSessionId,
           vehicleId: vehicle.id,
           incidentId: incident?.id,
@@ -153,15 +177,22 @@ export const otaRouter = router({
                 reason: check.reason,
                 finishedAt: new Date(),
               }),
-        })
-        .returning();
+      };
+      const rollout = await ctx.db.transaction(async (tx) => {
+        const [row] = await tx.insert(otaRollouts).values(values).returning();
+        await record(tx, ctx.scope, {
+          type: check.safe ? "rollout.started" : "rollout.refused",
+          data: rolloutData(row!),
+        });
+        return row!;
+      });
       return check.safe
-        ? { accepted: true as const, rollout: rollout!, canarySize: canarySize(zoneFleet) }
-        : { accepted: false as const, rollout: rollout!, nrc: "0x22" as const, reason: check.reason };
+        ? { accepted: true as const, rollout, canarySize: canarySize(zoneFleet) }
+        : { accepted: false as const, rollout, nrc: "0x22" as const, reason: check.reason };
     }),
 
   /** Promotes a healthy canary to the whole zone, or rolls it back. */
-  completeCanary: demoProcedure
+  completeCanary: scopedProcedure
     .input(z.object({ rolloutId: z.uuid(), health: canaryHealthSchema }))
     .mutation(({ ctx, input }) =>
       ctx.db.transaction(async (tx) => {
@@ -197,11 +228,15 @@ export const otaRouter = router({
             .update(incidents)
             .set({ status: "resolved", resolvedAt: finishedAt })
             .where(eq(incidents.id, rollout.incidentId));
+        await record(tx, ctx.scope, {
+          type: verdict.healthy ? "rollout.promoted" : "rollout.rolled_back",
+          data: rolloutData(updated!),
+        });
         return updated!;
       }),
     ),
 
-  list: demoProcedure.query(({ ctx, input }) =>
+  list: scopedProcedure.query(({ ctx, input }) =>
     ctx.db
       .select()
       .from(otaRollouts)

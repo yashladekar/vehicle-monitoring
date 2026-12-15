@@ -4,14 +4,15 @@ import { geofenceSchema } from "@vehicle-monitoring/voc-core";
 import { and, asc, count, eq } from "drizzle-orm";
 import { z } from "zod";
 
-import { demoProcedure } from "../demo";
+import { record } from "../events";
 import { router } from "../index";
+import { scopedProcedure } from "../scope";
 
 const MAX_ZONES = 12;
 
 /** Zones drawn by this session. The built-in city zones live in voc-core. */
 export const geofenceRouter = router({
-  list: demoProcedure.query(({ ctx, input }) =>
+  list: scopedProcedure.query(({ ctx, input }) =>
     ctx.db
       .select({
         id: geofences.id,
@@ -26,7 +27,7 @@ export const geofenceRouter = router({
       .orderBy(asc(geofences.createdAt)),
   ),
 
-  create: demoProcedure
+  create: scopedProcedure
     .input(z.object({ zone: geofenceSchema }))
     .mutation(async ({ ctx, input: { demoSessionId, zone } }) => {
       const [existing] = await ctx.db
@@ -38,17 +39,33 @@ export const geofenceRouter = router({
           code: "CONFLICT",
           message: `You can keep up to ${MAX_ZONES} zones. Remove one first.`,
         });
-      await ctx.db
-        .insert(geofences)
-        .values({ ...zone, demoSessionId })
-        .onConflictDoNothing();
+      await ctx.db.transaction(async (tx) => {
+        const added = await tx
+          .insert(geofences)
+          .values({ ...zone, demoSessionId })
+          .onConflictDoNothing()
+          .returning({ id: geofences.id });
+        if (added.length > 0)
+          await record(tx, ctx.scope, {
+            type: "geofence.created",
+            data: { geofenceId: zone.id, name: zone.name, kind: zone.kind, limitKph: zone.limitKph },
+          });
+      });
       return { id: zone.id };
     }),
 
-  remove: demoProcedure.input(z.object({ id: z.uuid() })).mutation(async ({ ctx, input }) => {
-    await ctx.db
-      .delete(geofences)
-      .where(and(eq(geofences.id, input.id), eq(geofences.demoSessionId, input.demoSessionId)));
-    return { ok: true };
-  }),
+  remove: scopedProcedure.input(z.object({ id: z.uuid() })).mutation(({ ctx, input }) =>
+    ctx.db.transaction(async (tx) => {
+      const [removed] = await tx
+        .delete(geofences)
+        .where(and(eq(geofences.id, input.id), eq(geofences.demoSessionId, input.demoSessionId)))
+        .returning({ name: geofences.name, kind: geofences.kind });
+      if (removed)
+        await record(tx, ctx.scope, {
+          type: "geofence.removed",
+          data: { geofenceId: input.id, ...removed },
+        });
+      return { ok: true };
+    }),
+  ),
 });

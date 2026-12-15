@@ -13,6 +13,7 @@ import { cn } from "@vehicle-monitoring/ui/lib/utils";
 import { Box, Crosshair, LocateFixed, Minus, Plus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
+import { useVoc } from "@/components/voc/voc-provider";
 import { getNetwork, type RoadPoint } from "@/simulation/network";
 import { getPlace, hasLeftArea, retryLocation, usePlace, userPoint } from "@/simulation/place";
 import { signalPriority } from "@/simulation/signals";
@@ -579,7 +580,9 @@ const LOCATION_TEXT = {
 function LocationStatus() {
   const status = usePlace((s) => s.status);
   const left = usePlace(hasLeftArea);
-  if (status === "live" && !left) return null;
+  const { workspace } = useVoc();
+  // A workspace stays in its own city, wherever the people looking at it are.
+  if (workspace || (status === "live" && !left)) return null;
   const busy = status === "locating" || status === "loading";
   return (
     <div className="flex max-w-96 items-center gap-2 border bg-card px-2.5 py-1.5 text-xs text-muted-foreground">

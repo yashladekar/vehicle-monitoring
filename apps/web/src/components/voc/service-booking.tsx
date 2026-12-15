@@ -18,11 +18,13 @@ type Props = {
   confirmLabel: string;
   /** Touch-sized controls for the companion app. */
   roomy?: boolean;
+  /** The garage already holding this car's part. It is the only choice, and needs no stock. */
+  heldAt?: string;
   onBooked?: () => void;
 };
 
 /** VIN-exact part, certified garages with stock, and a time. Nearest in stock is preselected. */
-export function ServiceBooking({ vehicleId, dtc, confirmLabel, roomy, onBooked }: Props) {
+export function ServiceBooking({ vehicleId, dtc, confirmLabel, roomy, heldAt, onBooked }: Props) {
   const trpc = useTRPC();
   const { demoSessionId, bookService } = useVoc();
   // Fixed when the panel opens, so the list does not reorder as the car drives.
@@ -41,8 +43,9 @@ export function ServiceBooking({ vehicleId, dtc, confirmLabel, roomy, onBooked }
     retry: 1,
   });
   const part = resolvePart(vehicleId, dtc);
-  const garages = query.data?.garages ?? [];
-  const garage = garages.find((g) => g.id === garageId) ?? garages.find((g) => g.stock > 0);
+  const garages = (query.data?.garages ?? []).filter((g) => !heldAt || g.id === heldAt);
+  const hasPart = (g: { id: string; stock: number }) => g.id === heldAt || g.stock > 0;
+  const garage = garages.find((g) => g.id === garageId) ?? garages.find(hasPart);
   const time = slot && garage?.slots.includes(slot) ? slot : garage?.slots[0];
 
   const book = async () => {
@@ -63,7 +66,7 @@ export function ServiceBooking({ vehicleId, dtc, confirmLabel, roomy, onBooked }
   const radius = roomy ? "rounded-xl" : "";
   return (
     <div className="space-y-3 text-sm">
-      {part && (
+      {part && !heldAt && (
         <div className="flex items-baseline justify-between gap-3">
           <span className="font-medium">{part.name}</span>
           <span className="font-mono text-xs text-muted-foreground">{part.sku}</span>
@@ -84,7 +87,7 @@ export function ServiceBooking({ vehicleId, dtc, confirmLabel, roomy, onBooked }
         <>
           <div role="radiogroup" aria-label="Garage" className="space-y-1.5">
             {garages.map((g) => {
-              const available = g.stock > 0;
+              const available = hasPart(g);
               const checked = g.id === garage.id;
               return (
                 <button
@@ -104,7 +107,11 @@ export function ServiceBooking({ vehicleId, dtc, confirmLabel, roomy, onBooked }
                     <span className="block truncate font-medium">{g.name}</span>
                     <span className="block text-xs text-muted-foreground">
                       {g.distanceKm.toFixed(1)} km, rated {g.rating},{" "}
-                      {available ? `${g.stock} in stock` : "out of stock"}
+                      {g.id === heldAt
+                        ? "holding your part"
+                        : available
+                          ? `${g.stock} in stock`
+                          : "out of stock"}
                     </span>
                   </span>
                   <span className="font-semibold tabular-nums">{formatUsd(g.quoteUsd)}</span>

@@ -1,22 +1,12 @@
-import { fileURLToPath } from "node:url";
-
-import { PGlite } from "@electric-sql/pglite";
-import type { Session } from "@vehicle-monitoring/auth";
 import type { Database } from "@vehicle-monitoring/db";
-import { user } from "@vehicle-monitoring/db/schema/auth";
 import { socActions, socAlerts, socMembers } from "@vehicle-monitoring/db/schema/soc";
 import { type AlertReport, HERO_FLEET, type SocRole } from "@vehicle-monitoring/voc-core";
 import { eq } from "drizzle-orm";
-import { drizzle } from "drizzle-orm/pglite";
-import { migrate } from "drizzle-orm/pglite/migrator";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { t } from "../src/index";
-import { appRouter } from "../src/routers/index";
 import { MAX_ALERTS_PER_SESSION } from "../src/routers/security";
+import { type Caller, createCaller, signUp, testDb } from "./setup";
 
-const createCaller = t.createCallerFactory(appRouter);
-type Caller = ReturnType<typeof createCaller>;
 const ADMIN = "boss@example.test";
 const CAR = HERO_FLEET[20]!.id;
 
@@ -26,17 +16,12 @@ let as: Record<SocRole | "stranger" | "analyst2", Caller>;
 let demoSessionId: string;
 
 beforeAll(async () => {
-  const client = drizzle({ client: new PGlite() });
-  await migrate(client, {
-    migrationsFolder: fileURLToPath(new URL("../../db/src/migrations", import.meta.url)),
-  });
-  db = client as unknown as Database;
+  db = await testDb();
   vehicleApp = createCaller({ db, session: null });
   const account = async (id: string, role?: SocRole, email = `${id}@example.test`) => {
-    await db.insert(user).values({ id, name: id, email });
+    const caller = await signUp(db, id, { socAdminEmail: ADMIN.toUpperCase() }, email);
     if (role) await db.insert(socMembers).values({ userId: id, role });
-    const session = { user: { id, name: id, email } } as unknown as Session;
-    return createCaller({ db, session, socAdminEmail: ADMIN.toUpperCase() });
+    return caller;
   };
   as = {
     viewer: await account("viewer", "viewer"),

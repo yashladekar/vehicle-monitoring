@@ -20,12 +20,18 @@ export type PlaceStatus =
   | "failed"
   /** Too few roads nearby to run the fleet. */
   | "sparse";
-type State = { status: PlaceStatus; place: Place | null; fix: Fix | null };
+type State = {
+  status: PlaceStatus;
+  place: Place | null;
+  fix: Fix | null;
+  /** Set by a workspace: its fleet stays here, wherever the people looking at it are. */
+  home: LatLng | null;
+};
 
 /** Further than this from the middle, the user has left the loaded roads. */
 const REACH_M = 3000;
 
-const INITIAL: State = { status: "locating", place: null, fix: null };
+const INITIAL: State = { status: "locating", place: null, fix: null, home: null };
 let state = INITIAL;
 let watch: number | null = null;
 const listeners = new Set<() => void>();
@@ -49,13 +55,13 @@ export const usePlace = <T>(selector: (state: State) => T): T =>
 export const userPoint = () =>
   state.place && state.fix ? fromLatLng(state.fix.lat, state.fix.lng) : null;
 
-export const hasLeftArea = ({ place, fix }: State) => {
-  if (!place || !fix) return false;
+export const hasLeftArea = ({ place, fix, home }: State) => {
+  if (!place || !fix || home) return false;
   const p = projectFrom(place)(fix.lat, fix.lng);
   return Math.max(Math.abs(p.x), Math.abs(p.y)) > REACH_M;
 };
 
-async function moveTo(user: Fix) {
+async function moveTo(user: LatLng) {
   set({ status: "loading" });
   const anchor = anchorFor(user);
   try {
@@ -76,26 +82,33 @@ async function moveTo(user: Fix) {
   }
 }
 
+/** Keeps the fleet in one place instead of following the user. */
+export function stayAt(home: LatLng) {
+  if (state.home?.lat === home.lat && state.home.lng === home.lng) return;
+  set({ home });
+  void moveTo(home);
+}
+
 /** Follows the user's position. The first fix moves the simulation to their streets. */
 export function startLocating() {
   if (watch !== null) return;
   if (!("geolocation" in navigator)) {
-    set({ status: "unavailable" });
+    if (!state.home) set({ status: "unavailable" });
     return;
   }
-  if (!state.place) set({ status: "locating" });
+  if (!state.place && !state.home) set({ status: "locating" });
   watch = navigator.geolocation.watchPosition(
     ({ coords }) => {
       const fix = { lat: coords.latitude, lng: coords.longitude, accuracyM: coords.accuracy };
       const first = state.status === "locating" || state.status === "unavailable";
       set({ fix });
-      if (first && !state.place) void moveTo(fix);
+      if (first && !state.place && !state.home) void moveTo(fix);
     },
     (error) => {
       if (error.code === error.PERMISSION_DENIED) {
         stopLocating();
-        if (!state.place) set({ status: "denied" });
-      } else if (!state.fix) set({ status: "unavailable" });
+        if (!state.place && !state.home) set({ status: "denied" });
+      } else if (!state.fix && !state.home) set({ status: "unavailable" });
     },
     { enableHighAccuracy: true, maximumAge: 10_000, timeout: 20_000 },
   );
@@ -109,6 +122,10 @@ export function stopLocating() {
 /** Tries again after a refusal or failure, or moves on when the user has left the area. */
 export function retryLocation() {
   if (state.status === "loading") return;
+  if (state.home) {
+    if (!state.place) void moveTo(state.home);
+    return;
+  }
   if (state.fix && (!state.place || hasLeftArea(state))) {
     void moveTo(state.fix);
     return;

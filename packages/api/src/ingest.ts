@@ -1,24 +1,42 @@
 import { TRPCError } from "@trpc/server";
 import type { Database } from "@vehicle-monitoring/db";
 import { liveTelemetry } from "@vehicle-monitoring/db/schema/voc";
+import { workspaces } from "@vehicle-monitoring/db/schema/workspace";
 import { telemetryIngestSchema } from "@vehicle-monitoring/voc-core";
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { z } from "zod";
 
-import { requireVehicle } from "./demo";
+import { requireVehicle } from "./scope";
 
 /**
- * Stores one reading posted by a real car's bridge. The session id in the body decides which
- * browser sees it, so it works like a password and belongs in the body, never in the URL.
+ * Stores one reading posted by a real car's bridge.
+ *
+ * Without a workspace, the session id in the body decides which browser sees it, so it works like a
+ * password and belongs in the body, never in the URL. A workspace's id is no secret among its
+ * members, so its readings only come in with an API key, which says which workspace it is for.
  */
 export async function ingestTelemetry(
   db: Database,
   body: unknown,
+  workspaceId?: string,
 ): Promise<{ status: number; body: object }> {
-  const parsed = telemetryIngestSchema.safeParse(body);
+  const parsed = telemetryIngestSchema.safeParse(
+    workspaceId && body && typeof body === "object" ? { ...body, demoSessionId: workspaceId } : body,
+  );
   if (!parsed.success)
     return { status: 400, body: { error: "Invalid telemetry", details: z.flattenError(parsed.error) } };
   const { demoSessionId, vehicleId, sample } = parsed.data;
+  if (!workspaceId) {
+    const [taken] = await db
+      .select({ id: workspaces.id })
+      .from(workspaces)
+      .where(eq(workspaces.id, demoSessionId));
+    if (taken)
+      return {
+        status: 403,
+        body: { error: "This is a workspace. Post to /api/v1/telemetry with an API key." },
+      };
+  }
   try {
     await requireVehicle(db, vehicleId);
   } catch (error) {

@@ -8,7 +8,6 @@ import {
 } from "@vehicle-monitoring/voc-core";
 import { useMemo } from "react";
 
-import { useVoc } from "@/components/voc/voc-provider";
 import { getNetwork } from "@/simulation/network";
 import { usePlace } from "@/simulation/place";
 import { useTRPC } from "@/utils/trpc";
@@ -36,11 +35,9 @@ function ontoRoad(incident: RoadIncident): RoadIncident {
  */
 export function useTraffic() {
   const trpc = useTRPC();
-  const { demoSessionId } = useVoc();
   const place = usePlace((s) => s.place);
   const { data, isError } = useQuery({
     ...trpc.fleet.liveIncidents.queryOptions({
-      demoSessionId,
       // Already rounded to about a kilometre, like the point the roads were loaded for.
       centre: place ? { lat: place.lat, lng: place.lng } : undefined,
     }),

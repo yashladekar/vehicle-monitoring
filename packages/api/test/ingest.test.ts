@@ -1,28 +1,17 @@
-import { fileURLToPath } from "node:url";
-
-import { PGlite } from "@electric-sql/pglite";
 import type { Database } from "@vehicle-monitoring/db";
 import { DRIVER_VEHICLE_ID } from "@vehicle-monitoring/voc-core";
 import { sql } from "drizzle-orm";
-import { drizzle } from "drizzle-orm/pglite";
-import { migrate } from "drizzle-orm/pglite/migrator";
 import { beforeAll, describe, expect, it } from "vitest";
 
-import { t } from "../src/index";
 import { ingestTelemetry } from "../src/ingest";
-import { appRouter } from "../src/routers/index";
+import { type Caller, createCaller, testDb } from "./setup";
 
-const createCaller = t.createCallerFactory(appRouter);
 let db: Database;
-let api: ReturnType<typeof createCaller>;
+let api: Caller;
 const vehicleId = DRIVER_VEHICLE_ID;
 
 beforeAll(async () => {
-  const pg = drizzle({ client: new PGlite() });
-  await migrate(pg, {
-    migrationsFolder: fileURLToPath(new URL("../../db/src/migrations", import.meta.url)),
-  });
-  db = pg as unknown as Database;
+  db = await testDb();
   api = createCaller({ db, session: null });
 }, 60_000);
 

@@ -10,12 +10,11 @@ import {
 } from "@vehicle-monitoring/ui/components/dropdown-menu";
 import { Skeleton } from "@vehicle-monitoring/ui/components/skeleton";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 
 import { authClient } from "@/lib/auth-client";
+import { openWorkspace } from "@/lib/workspace";
 
 export default function UserMenu() {
-  const router = useRouter();
   const { data: session, isPending } = authClient.useSession();
 
   if (isPending) {
@@ -45,9 +44,8 @@ export default function UserMenu() {
             onClick={() => {
               authClient.signOut({
                 fetchOptions: {
-                  onSuccess: () => {
-                    router.push("/");
-                  },
+                  // Also closes the workspace, so the next person here starts in the demo.
+                  onSuccess: () => openWorkspace(null),
                 },
               });
             }}

@@ -10,6 +10,7 @@ import {
   fromLatLng,
   getHeroVehicle,
   HAZARD_LABEL,
+  type HeroVehicle,
   healthGrade,
   healthScore,
   monthlyFaultCost,
@@ -25,11 +26,13 @@ import { Bell, CarFront, FileCheck2, ShieldCheck, Siren, TriangleAlert, Wrench }
 import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
 
+import { CarSearch } from "@/components/driver/car-search";
 import { PartReplacement } from "@/components/driver/part-replacement";
 import { FleetMap } from "@/components/map/fleet-map";
 import { useTraffic } from "@/components/map/use-traffic";
 import { partStatus } from "@/components/twin/parts";
 import { useVoc } from "@/components/voc/voc-provider";
+import { readCarParam, writeCarParam } from "@/lib/car-param";
 import { formatDistance, formatSlot, formatUsd } from "@/lib/format";
 import type { EcallState, VehicleDetail, VehicleState } from "@/simulation/protocol";
 import { simulation, useSim, useVehicle } from "@/simulation/store";
@@ -45,27 +48,31 @@ const TABS = [
 ] as const;
 type TabId = (typeof TABS)[number]["id"];
 
-type Live = { vehicle: VehicleState; detail: VehicleDetail };
+type Live = { vehicle: VehicleState; detail: VehicleDetail; spec: HeroVehicle };
 
 export function DriverApp() {
   const { select, selectedId } = useVoc();
-  const vehicle = useVehicle(DRIVER_VEHICLE_ID);
-  const detail = useSim((s) =>
-    s.snapshot?.detail?.id === DRIVER_VEHICLE_ID ? s.snapshot.detail : null,
-  );
+  // Test aid: the companion can be pointed at any car in the full-physics fleet.
+  const [carId, setCarId] = useState(() => readCarParam() ?? DRIVER_VEHICLE_ID);
+  const spec = getHeroVehicle(carId)!;
+  const vehicle = useVehicle(carId);
+  const detail = useSim((s) => (s.snapshot?.detail?.id === carId ? s.snapshot.detail : null));
+  useEffect(() => writeCarParam(carId), [carId]);
   // Wear rings and scores need the high-resolution stream for this car.
   useEffect(() => {
-    if (selectedId !== DRIVER_VEHICLE_ID) select(DRIVER_VEHICLE_ID);
-  }, [select, selectedId]);
+    if (selectedId !== carId) select(carId);
+  }, [select, selectedId, carId]);
 
   return (
     <main className="grid min-h-0 grid-cols-[minmax(0,1fr)] lg:grid-cols-[minmax(0,1fr)_27rem]">
       <h1 className="sr-only">Driver Companion</h1>
-      <FleetMap selectedId={DRIVER_VEHICLE_ID} minimal className="max-lg:hidden" />
-      <div className="grid min-h-0 place-items-center overflow-hidden border-l bg-card p-4 max-lg:border-0 max-lg:p-0">
-        <div className="driver-app relative flex h-full max-h-[52rem] w-full max-w-[24.5rem] flex-col overflow-hidden rounded-[2.5rem] border-[6px] border-[#26343c] max-lg:h-full max-lg:max-h-none max-lg:max-w-none max-lg:rounded-none max-lg:border-0">
+      <FleetMap selectedId={carId} minimal className="max-lg:hidden" />
+      <div className="flex min-h-0 flex-col items-center gap-3 overflow-hidden border-l bg-card p-4 max-lg:border-0 max-lg:p-0 max-lg:gap-0">
+        <CarSearch value={carId} onChange={setCarId} className="w-full max-w-[24.5rem] max-lg:max-w-none max-lg:p-2" />
+        <div className="driver-app relative flex min-h-0 w-full max-w-[24.5rem] flex-1 flex-col overflow-hidden rounded-[2.5rem] border-[6px] border-[#26343c] lg:max-h-[52rem] max-lg:max-w-none max-lg:rounded-none max-lg:border-0">
           {vehicle && detail ? (
-            <Phone vehicle={vehicle} detail={detail} />
+            // Keyed so tabs and a scheduled update do not leak from one car to the next.
+            <Phone key={carId} vehicle={vehicle} detail={detail} spec={spec} />
           ) : (
             <p className="m-auto text-sm text-muted-foreground">Connecting to your car…</p>
           )}
@@ -79,10 +86,10 @@ function Phone(live: Live) {
   const [tab, setTab] = useState<TabId>("health");
   const update = useOvernightUpdate(live.vehicle);
   const alerts = useRoadAlerts(live.vehicle);
-  const ecall = useSim((s) => s.snapshot?.ecalls.find((e) => e.vehicleId === DRIVER_VEHICLE_ID));
+  const ecall = useSim((s) => s.snapshot?.ecalls.find((e) => e.vehicleId === live.vehicle.id));
   // A stopped car has nothing ahead of it to be warned about.
   const urgent = live.vehicle.gear === "P" || ecall ? undefined : alerts.find((a) => a.metres < 500);
-  const spec = getHeroVehicle(DRIVER_VEHICLE_ID)!;
+  const { spec } = live;
 
   return (
     <>
@@ -97,9 +104,11 @@ function Phone(live: Live) {
               : `Driving, ${Math.round(live.vehicle.speedKph)} km/h`}
           </p>
         </div>
-        <p className="text-sm text-muted-foreground tabular-nums">
-          {Math.round(live.detail.vss["Vehicle.Powertrain.Battery.StateOfCharge"] ?? 0)}% charge
-        </p>
+        {spec.powertrain === "EV" && (
+          <p className="text-sm text-muted-foreground tabular-nums">
+            {Math.round(live.detail.vss["Vehicle.Powertrain.Battery.StateOfCharge"] ?? 0)}% charge
+          </p>
+        )}
       </header>
 
       {ecall && <EcallCard ecall={ecall} />}
@@ -177,7 +186,7 @@ function EcallCard({ ecall }: { ecall: EcallState }) {
 
 // --- Health ----------------------------------------------------------------
 
-function HealthTab({ vehicle, detail }: Live) {
+function HealthTab({ vehicle, detail, spec }: Live) {
   const input = { wear: detail.wear, dtcs: vehicle.dtcs };
   const score = healthScore(input);
   const eco = ecoScore(input);
@@ -197,7 +206,7 @@ function HealthTab({ vehicle, detail }: Live) {
         </div>
         <div className="h-44">
           <VehicleTwin
-            powertrain="EV"
+            powertrain={spec.powertrain}
             status={partStatus(vehicle.dtcs, vehicle.batteryTempC)}
             selectedPart={null}
             wear={detail.wear}

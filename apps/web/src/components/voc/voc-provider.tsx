@@ -33,6 +33,7 @@ import { toast } from "sonner";
 import { loadDemoSession } from "@/lib/demo-session";
 import type { Workspace } from "@/lib/workspace";
 import type { Place, ScenarioId, SimMessage } from "@/simulation/protocol";
+import { readCarParam, writeCarParam } from "@/lib/car-param";
 import { simulation } from "@/simulation/store";
 import { useTRPC, useTRPCClient } from "@/utils/trpc";
 
@@ -375,6 +376,8 @@ export function VocProvider({
     const setPersona = (next: Persona) => {
       setPersonaState(next);
       if (next === "driver") select(DRIVER_VEHICLE_ID);
+      // A car in the URL would pull a reload back into the companion.
+      else writeCarParam(null);
     };
 
     const finishCanary = async (message: Extract<SimMessage, { type: "canary_reported" }>) => {
@@ -709,6 +712,11 @@ export function VocProvider({
       },
     };
   }, [canReset, canWrite, client, demoSessionId, queryClient, shared, trpc]);
+
+  // A link to a car opens straight into the Driver Companion; the companion picks the car itself.
+  useEffect(() => {
+    if (readCarParam()) setPersonaState("driver");
+  }, []);
 
   useEffect(() => {
     const unsubscribe = simulation.onMessage(actions.onMessage);

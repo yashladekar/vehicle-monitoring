@@ -19,7 +19,11 @@ export function createAuth(
       provider: "pg",
       schema,
     }),
-    trustedOrigins: [env.CORS_ORIGIN, ...extraOrigins],
+    // The web app, SOC and API share one domain in production, but a deployment answers on several
+    // (the production domain, its vercel.app aliases, each deployment's own address). The configured
+    // origin names only one of them, so sign-in from any other failed with "Invalid origin". A page on
+    // the same host as the API is never cross-site, so its own origin is trusted too.
+    trustedOrigins: (request) => [env.CORS_ORIGIN, ...extraOrigins, requestOrigin(request)],
     emailAndPassword: { enabled: true },
     secret: env.BETTER_AUTH_SECRET,
     baseURL: env.BETTER_AUTH_URL,
@@ -34,4 +38,17 @@ export function createAuth(
   });
 }
 
-export type Session = ReturnType<typeof createAuth>["$Infer"]["Session"];
+/** The origin the browser used to reach this request, as the proxy in front of the server forwards it. */
+function requestOrigin(request?: Request): string | undefined {
+  if (!request) return undefined;
+  const host = firstValue(request.headers.get("x-forwarded-host")) ?? request.headers.get("host");
+  if (!host) return undefined;
+  const proto = firstValue(request.headers.get("x-forwarded-proto")) ?? new URL(request.url).protocol.slice(0, -1);
+  return `${proto}://${host}`;
+}
+
+function firstValue(header: string | null): string | undefined {
+  return header?.split(",")[0]?.trim() || undefined;
+}
+
+export type Session =ReturnType<typeof createAuth>["$Infer"]["Session"];

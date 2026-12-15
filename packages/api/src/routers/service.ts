@@ -1,6 +1,6 @@
 import { TRPCError } from "@trpc/server";
 import type { Database } from "@vehicle-monitoring/db";
-import { garageOrders, incidents } from "@vehicle-monitoring/db/schema/voc";
+import { garageOrders, incidents, partRequests } from "@vehicle-monitoring/db/schema/voc";
 import {
   dtcCodeSchema,
   type Garage,
@@ -14,8 +14,10 @@ import {
 import { and, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 
-import { demoProcedure, isUniqueViolation, requireVehicle, vehicleProcedure } from "../demo";
+import { record } from "../events";
 import { router } from "../index";
+import { addStep, garageStock, lockFamily, lockOpenRequest, move } from "../parts";
+import { isUniqueViolation, requireVehicle, scopedProcedure, vehicleProcedure } from "../scope";
 
 function requirePart(vehicleId: string, dtc: z.infer<typeof dtcCodeSchema>) {
   const part = resolvePart(vehicleId, dtc);
@@ -47,19 +49,32 @@ async function bookedOrders(db: Pick<Database, "select">, demoSessionId: string)
 
 function availability(
   garage: Garage,
-  base: string,
+  stock: Record<string, number>,
   orders: Awaited<ReturnType<typeof bookedOrders>>,
 ) {
-  const mine = orders.filter((o) => o.garageId === garage.id);
-  const used = mine.filter((o) => o.sku.startsWith(`${base}-`)).length;
   const taken = new Set(
-    mine.filter((o) => o.status === "booked").map((o) => o.slot.toISOString()),
+    orders
+      .filter((o) => o.garageId === garage.id && o.status === "booked")
+      .map((o) => o.slot.toISOString()),
   );
   return {
-    stock: Math.max(0, (garage.stock[base] ?? 0) - used),
+    stock: stock[garage.id] ?? 0,
     slots: upcomingSlots(new Date()).filter((s) => !taken.has(s)),
   };
 }
+
+/** What other applications are told about a garage visit. */
+const orderData = (o: typeof garageOrders.$inferSelect) => ({
+  orderId: o.id,
+  vehicleId: o.vehicleId,
+  vin: o.vin,
+  dtc: o.dtc,
+  sku: o.sku,
+  partName: o.partName,
+  garage: getGarage(o.garageId)?.name ?? o.garageId,
+  slot: o.slot.toISOString(),
+  quoteUsd: o.quoteUsd,
+});
 
 export const serviceRouter = router({
   /** Certified garages for the VIN-exact part: in stock first, then nearest. */
@@ -74,7 +89,10 @@ export const serviceRouter = router({
       if (!getHeroVehicle(input.vehicleId))
         throw new TRPCError({ code: "NOT_FOUND", message: "Unknown vehicle" });
       const part = requirePart(input.vehicleId, input.dtc);
-      const orders = await bookedOrders(ctx.db, input.demoSessionId);
+      const [orders, stock] = await Promise.all([
+        bookedOrders(ctx.db, input.demoSessionId),
+        garageStock(ctx.db, input.demoSessionId, part.base),
+      ]);
       return {
         part,
         garages: GARAGES.map((garage) => ({
@@ -87,14 +105,14 @@ export const serviceRouter = router({
               garage.position.y - input.position.y,
             ) / 1000,
           quoteUsd: quoteUsd(part, garage),
-          ...availability(garage, part.base, orders),
+          ...availability(garage, stock, orders),
         })).sort(
           (a, b) => Number(b.stock > 0) - Number(a.stock > 0) || a.distanceKm - b.distanceKm,
         ),
       };
     }),
 
-  listOpenOrders: demoProcedure.query(async ({ ctx, input }) => {
+  listOpenOrders: scopedProcedure.query(async ({ ctx, input }) => {
     const orders = await ctx.db
       .select()
       .from(garageOrders)
@@ -124,9 +142,28 @@ export const serviceRouter = router({
 
       try {
         return await ctx.db.transaction(async (tx) => {
-          const orders = await bookedOrders(tx, input.demoSessionId);
-          const { stock, slots } = availability(garage, part.base, orders);
-          if (stock === 0)
+          await lockFamily(tx, input.demoSessionId, part.base);
+          // A part the workflow already holds for this car decides the garage and needs no stock.
+          const request = await lockOpenRequest(tx, input.demoSessionId, vehicle.id, input.dtc);
+          if (request?.state === "booked")
+            throw new TRPCError({ code: "CONFLICT", message: "This repair is already booked" });
+          if (request?.state === "on_order" || request?.state === "in_transit")
+            throw new TRPCError({
+              code: "CONFLICT",
+              message: "The part has not reached the garage yet",
+            });
+          const held = request?.state === "reserved";
+          if (held && request.garageId !== garage.id)
+            throw new TRPCError({
+              code: "CONFLICT",
+              message: `The part is held at ${getGarage(request.garageId ?? "")?.name ?? "another garage"}`,
+            });
+          const [orders, shelves] = await Promise.all([
+            bookedOrders(tx, input.demoSessionId),
+            garageStock(tx, input.demoSessionId, part.base),
+          ]);
+          const { stock, slots } = availability(garage, shelves, orders);
+          if (!held && stock === 0)
             throw new TRPCError({
               code: "CONFLICT",
               message: `${garage.name} has no ${part.name.toLowerCase()} in stock`,
@@ -160,8 +197,27 @@ export const serviceRouter = router({
               garageId: garage.id,
               slot: new Date(input.slot),
               quoteUsd: quoteUsd(part, garage),
+              fromStock: !held || request.source === "garage",
             })
             .returning();
+          if (request) {
+            const moved = await move(tx, request, "booked", {
+              garageOrderId: order!.id,
+              garageId: garage.id,
+              source: request.source ?? "garage",
+            });
+            if (moved)
+              await addStep(
+                tx,
+                moved,
+                "booked",
+                held
+                  ? `Drop-off booked at ${garage.name}.`
+                  : `Booked directly at ${garage.name}, without waiting for approval.`,
+                ctx.scope.actor,
+              );
+          }
+          await record(tx, ctx.scope, { type: "service.booked", data: orderData(order!) });
           return { ...order!, garageName: garage.name };
         });
       } catch (error) {
@@ -175,7 +231,7 @@ export const serviceRouter = router({
     }),
 
   /** Marks the visit done, so the fault closes and the passport gains a service record. */
-  completeOrder: demoProcedure
+  completeOrder: scopedProcedure
     .input(z.object({ orderId: z.uuid() }))
     .mutation(({ ctx, input }) =>
       ctx.db.transaction(async (tx) => {
@@ -198,6 +254,15 @@ export const serviceRouter = router({
             .update(incidents)
             .set({ status: "resolved", resolvedAt: completedAt })
             .where(eq(incidents.id, order.incidentId));
+        const [request] = await tx
+          .select()
+          .from(partRequests)
+          .where(and(eq(partRequests.garageOrderId, order.id), eq(partRequests.state, "booked")))
+          .for("update");
+        const replaced = request && (await move(tx, request, "completed"));
+        if (replaced)
+          await addStep(tx, replaced, "completed", "The part was fitted.", ctx.scope.actor);
+        await record(tx, ctx.scope, { type: "service.completed", data: orderData(order) });
         return order;
       }),
     ),

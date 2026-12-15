@@ -5,6 +5,7 @@ import { cn } from "@vehicle-monitoring/ui/lib/utils";
 import { useSim } from "@/simulation/store";
 
 import { IncidentFeed } from "./incident-feed";
+import { PartsPanel } from "./parts-panel";
 import { ReleasesPanel } from "./releases-panel";
 import { SecurityPanel } from "./security-panel";
 import { UpkeepPanel } from "./upkeep-panel";
@@ -16,6 +17,7 @@ const PANELS: { id: Panel; label: string }[] = [
   { id: "security", label: "Security" },
   { id: "zones", label: "Zones" },
   { id: "upkeep", label: "Upkeep" },
+  { id: "parts", label: "Parts" },
   { id: "releases", label: "Releases" },
 ];
 
@@ -75,6 +77,8 @@ export function OperationsPanel({
           <ZonesPanel draft={draft} setDraft={setDraft} />
         ) : panel === "upkeep" ? (
           <UpkeepPanel />
+        ) : panel === "parts" ? (
+          <PartsPanel />
         ) : (
           <ReleasesPanel />
         )}

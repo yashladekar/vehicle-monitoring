@@ -9,11 +9,12 @@ import {
   type SocAction,
   type VehicleThreatState,
 } from "@vehicle-monitoring/voc-core";
-import { and, count, desc, eq, gt, inArray, ne, notInArray } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, inArray, ne, notInArray, or } from "drizzle-orm";
 import { z } from "zod";
 
-import { demoProcedure, requireVehicle } from "../demo";
+import { record } from "../events";
 import { router } from "../index";
+import { requireVehicle, scopedProcedure } from "../scope";
 import { logEvent } from "../soc";
 
 /** The reporting side is anonymous, so one browser cannot fill the queue without limit. */
@@ -24,6 +25,12 @@ const CONFIRMED_AT: Record<SocAction, number> = {
   isolate: ORDER.contained,
   evict_node: ORDER.closed,
 };
+
+/**
+ * Pages sharing a workspace each simulate the same attack. After one of them reports its end, the
+ * others may still mention it until they hear about that.
+ */
+const ECHO_MS = 30_000;
 
 const stateDetail = ({ state, containedInS }: AlertReport) =>
   state === "closed"
@@ -37,7 +44,7 @@ export const securityRouter = router({
    * The vehicle app's link to the SOC: it reports its alerts and gets back any commands for them.
    * A command counts as done only when the car itself reports the resulting state.
    */
-  sync: demoProcedure
+  sync: scopedProcedure
     .input(z.object({ alerts: z.array(alertReportSchema).min(1).max(30) }))
     .mutation(({ ctx, input: { demoSessionId, alerts } }) =>
       ctx.db.transaction(async (tx) => {
@@ -51,12 +58,25 @@ export const securityRouter = router({
         let room = MAX_ALERTS_PER_SESSION - (stored?.total ?? 0);
         const now = new Date();
         const ids: string[] = [];
+        const changes: Parameters<typeof record>[2][] = [];
+        const changed = (row: { id: string }, report: AlertReport, state: VehicleThreatState) =>
+          changes.push({
+            type: "security.alert",
+            data: {
+              alertId: row.id,
+              vehicleId: report.vehicleId,
+              kind: report.kind,
+              severity: ATTACK_SEVERITY[report.kind].severity,
+              state,
+            },
+          });
 
         for (const report of alerts) {
           const { severity } = ATTACK_SEVERITY[report.kind];
           let row = known.find((k) => k.sourceId === report.sourceId);
-          if (!row && report.detectedInS === null)
-            // A flood survives a page reload and gets a new id there, but it is the same attack.
+          if (!row && report.detectedInS === null) {
+            // A flood survives a page reload and gets a new id there, but it is the same attack. The
+            // first id is kept, because the page that found it may still be reporting.
             [row] = await tx
               .select()
               .from(socAlerts)
@@ -65,12 +85,18 @@ export const securityRouter = router({
                   mine,
                   eq(socAlerts.vehicleId, report.vehicleId),
                   eq(socAlerts.kind, report.kind),
-                  ne(socAlerts.vehicleState, "closed"),
+                  or(
+                    ne(socAlerts.vehicleState, "closed"),
+                    gt(socAlerts.lastSeenAt, new Date(now.getTime() - ECHO_MS)),
+                  ),
                   notInArray(socAlerts.sourceId, sourceIds),
                 ),
               )
-              .orderBy(desc(socAlerts.detectedAt))
+              // Postgres sorts enums in declaration order, so one still going on comes first.
+              .orderBy(asc(socAlerts.vehicleState), desc(socAlerts.detectedAt))
               .limit(1);
+            if (row?.vehicleState === "closed") continue;
+          }
 
           let state: VehicleThreatState = report.state;
           if (!row) {
@@ -84,6 +110,7 @@ export const securityRouter = router({
               .returning();
             if (!row) continue;
             room--;
+            changed(row, report, state);
             await logEvent(tx, {
               alertId: row.id,
               type: "detected",
@@ -97,12 +124,13 @@ export const securityRouter = router({
           } else {
             // Late or repeated reports never move an alert backwards.
             if (ORDER[state] < ORDER[row.vehicleState]) state = row.vehicleState;
-            if (state !== row.vehicleState)
+            if (state !== row.vehicleState) {
+              changed(row, report, state);
               await logEvent(tx, { alertId: row.id, type: state, detail: stateDetail(report) });
+            }
             await tx
               .update(socAlerts)
               .set({
-                sourceId: report.sourceId,
                 kind: report.kind,
                 severity,
                 vehicleState: state,
@@ -134,6 +162,7 @@ export const securityRouter = router({
           }
         }
 
+        await record(tx, ctx.scope, ...changes);
         if (ids.length === 0) return { commands: [] };
         const commands = await tx
           .select({ id: socActions.id, type: socActions.type, vehicleId: socAlerts.vehicleId })

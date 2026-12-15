@@ -81,7 +81,7 @@ describe("fleet.liveIncidents", () => {
   const call = (trafficApiKey: string | undefined, centre?: { lat: number; lng: number }) =>
     t
       .createCallerFactory(fleetRouter)({ db: undefined as never, session: null, trafficApiKey })
-      .liveIncidents({ demoSessionId: crypto.randomUUID(), centre });
+      .liveIncidents({ centre });
 
   it("simulates incidents without a key, and in the demo city even with one", async () => {
     const request = tomtom([]);

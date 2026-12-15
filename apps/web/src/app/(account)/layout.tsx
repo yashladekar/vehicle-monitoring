@@ -6,7 +6,7 @@ export default function AccountLayout({ children }: { children: React.ReactNode 
   return (
     <div className="grid h-svh grid-rows-[auto_1fr]">
       <Header />
-      {children}
+      <div className="min-h-0 overflow-y-auto">{children}</div>
       <ReactQueryDevtools />
     </div>
   );

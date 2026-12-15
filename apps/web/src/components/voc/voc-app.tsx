@@ -10,6 +10,7 @@ import {
   homeDistrict,
   type Point,
   pointToCell,
+  workspaceCan,
 } from "@vehicle-monitoring/voc-core";
 import dynamic from "next/dynamic";
 import { useCallback, useEffect, useState } from "react";
@@ -17,35 +18,47 @@ import { useCallback, useEffect, useState } from "react";
 import { DriverApp } from "@/components/driver/driver-app";
 import { FleetMap } from "@/components/map/fleet-map";
 import { formatBytes, formatCount } from "@/lib/format";
+import { useActiveWorkspaceId, type Workspace } from "@/lib/workspace";
 import { startLocating, stopLocating, usePlace } from "@/simulation/place";
 import { useSim } from "@/simulation/store";
 import { useTRPC } from "@/utils/trpc";
 
 import { DemoDirector } from "./demo-director";
 import { OperationsPanel } from "./operations-panel";
+import { Splash } from "./splash";
 import { VehicleInspector } from "./vehicle-inspector";
 import { type ApiStatus, type Persona, useVoc } from "./voc-provider";
+import { WorkspaceGate } from "./workspace-gate";
+import { WorkspaceMenu } from "./workspace-menu";
 import { draftToZone, type ZoneDraft } from "./zones-panel";
 
 // The provider owns a Web Worker and browser storage, so nothing below it can render on the server.
 const VocProvider = dynamic(() => import("./voc-provider").then((m) => m.VocProvider), {
   ssr: false,
-  loading: () => (
-    <div className="voc grid h-svh place-items-center text-sm text-muted-foreground">
-      Starting the simulation…
-    </div>
-  ),
+  loading: () => <Splash>Starting the simulation…</Splash>,
 });
 
 export function VocApp() {
+  const workspaceId = useActiveWorkspaceId();
+  if (workspaceId === undefined) return <Splash>Starting the simulation…</Splash>;
+  if (workspaceId === null) return <Fleet workspace={null} />;
+  return (
+    <WorkspaceGate id={workspaceId}>{(workspace) => <Fleet workspace={workspace} />}</WorkspaceGate>
+  );
+}
+
+function Fleet({ workspace }: { workspace: Workspace | null }) {
+  // A workspace in the demo city has no real streets, so there is nothing to locate.
+  const locate = !workspace || workspace.home !== null;
   const place = usePlace((s) => s.place);
   useEffect(() => {
+    if (!locate) return;
     startLocating();
     return stopLocating;
-  }, []);
+  }, [locate]);
   return (
     // A new place is a new city: the worker, saved history and every panel start over with it.
-    <VocProvider key={place?.id ?? "demo"} place={place}>
+    <VocProvider key={place?.id ?? "demo"} place={place} workspace={workspace}>
       <Shell />
     </VocProvider>
   );
@@ -148,13 +161,14 @@ const PERSONAS: { id: Persona; label: string }[] = [
 ];
 
 function TopBar() {
-  const { persona, setPersona, api } = useVoc();
+  const { persona, setPersona, api, workspace } = useVoc();
   const streaming = useSim((s) => s.snapshot?.uplink.streaming ?? 0);
   // Rounded so the readout does not flicker on every snapshot.
   const uplink = useSim((s) => Math.round((s.snapshot?.uplink.bytesPerSec ?? 0) / 512) * 512);
   return (
     <header className="flex flex-wrap items-center gap-x-6 gap-y-2 border-b bg-card px-4 py-2">
       <p className="text-[15px] font-semibold whitespace-nowrap">Vehicle Operation Control</p>
+      <WorkspaceMenu />
       <div role="group" aria-label="View" className="flex border">
         {PERSONAS.map((p) => (
           <button
@@ -174,7 +188,10 @@ function TopBar() {
         <Stat label="streaming at 200 ms" value={String(streaming)} />
         <Stat label="uplink" value={`${formatBytes(uplink)}/s`} />
       </dl>
-      <ApiBadge status={api} />
+      <ApiBadge
+        status={api}
+        viewOnly={workspace !== null && !workspaceCan(workspace.role, "operate")}
+      />
     </header>
   );
 }
@@ -194,7 +211,7 @@ const API_TEXT: Record<ApiStatus, string> = {
   offline: "Backend offline, not saving",
 };
 
-function ApiBadge({ status }: { status: ApiStatus }) {
+function ApiBadge({ status, viewOnly }: { status: ApiStatus; viewOnly: boolean }) {
   return (
     <p role="status" className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
       <span
@@ -204,7 +221,7 @@ function ApiBadge({ status }: { status: ApiStatus }) {
           status === "online" ? "bg-signal" : status === "offline" ? "bg-warning" : "bg-muted-foreground",
         )}
       />
-      {API_TEXT[status]}
+      {viewOnly && status === "online" ? "View only" : API_TEXT[status]}
     </p>
   );
 }

@@ -13,8 +13,9 @@ import { dtcCodeSchema } from "@vehicle-monitoring/voc-core/dtc";
 import { and, desc, eq, gt, sql } from "drizzle-orm";
 import { z } from "zod";
 
-import { demoProcedure, requireVehicle, vehicleProcedure } from "../demo";
+import { record } from "../events";
 import { router } from "../index";
+import { requireVehicle, scopedProcedure, vehicleProcedure } from "../scope";
 
 export const vehicleRouter = router({
   /** Durable history for one vehicle. Live signals come from the simulation worker. */
@@ -64,7 +65,7 @@ export const vehicleRouter = router({
   }),
 
   /** Fresh readings from real cars. Ages come from the database clock, so no other clock matters. */
-  live: demoProcedure.query(({ ctx, input }) =>
+  live: scopedProcedure.query(({ ctx, input }) =>
     ctx.db
       .select({
         vehicleId: liveTelemetry.vehicleId,
@@ -127,18 +128,24 @@ export const vehicleRouter = router({
       const fingerprint = createHash("sha256")
         .update(JSON.stringify([vehicle.vin, score, snapshot, issuedAt.toISOString()]))
         .digest("hex");
-      const [row] = await ctx.db
-        .insert(healthPassports)
-        .values({
-          demoSessionId: input.demoSessionId,
-          vehicleId: vehicle.id,
-          vin: vehicle.vin,
-          score,
-          snapshot,
-          fingerprint,
-          issuedAt,
-        })
-        .returning();
-      return row!;
+      return ctx.db.transaction(async (tx) => {
+        const [row] = await tx
+          .insert(healthPassports)
+          .values({
+            demoSessionId: input.demoSessionId,
+            vehicleId: vehicle.id,
+            vin: vehicle.vin,
+            score,
+            snapshot,
+            fingerprint,
+            issuedAt,
+          })
+          .returning();
+        await record(tx, ctx.scope, {
+          type: "passport.issued",
+          data: { passportId: row!.id, vehicleId: vehicle.id, vin: vehicle.vin, score, fingerprint },
+        });
+        return row!;
+      });
     }),
 });

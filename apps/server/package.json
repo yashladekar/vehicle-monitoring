@@ -13,11 +13,11 @@
   },
   "dependencies": {
     "@fastify/cors": "^11.4.3",
-    "@hono/trpc-server": "^0.4.2",
     "@trpc/server": "catalog:",
     "@vehicle-monitoring/api": "workspace:*",
     "@vehicle-monitoring/auth": "workspace:*",
     "@vehicle-monitoring/db": "workspace:*",
+    "@vercel/functions": "^4.0.0",
     "better-auth": "catalog:",
     "fastify": "^5.12.8",
     "varlock": "catalog:",

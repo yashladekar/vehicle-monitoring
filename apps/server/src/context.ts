@@ -1,21 +1,27 @@
 import type { CreateFastifyContextOptions } from "@trpc/server/adapters/fastify";
-import type { Context as ApiContext } from "@vehicle-monitoring/api/context";
+import type { Context } from "@vehicle-monitoring/api/context";
+import { waitUntil } from "@vercel/functions";
 import { fromNodeHeaders } from "better-auth/node";
 
 import { ENV } from "./env.server";
-import { db } from "./services";
-import { auth } from "./services";
+import { auth, db } from "./services";
 
-export async function createContext({ req }: CreateFastifyContextOptions): Promise<ApiContext> {
-  const session = await auth.api.getSession({
-    headers: fromNodeHeaders(req.headers),
-  });
-  return {
-    db,
-    session,
-    socAdminEmail: ENV.SOC_ADMIN_EMAIL || undefined,
-    trafficApiKey: ENV.TRAFFIC_API_KEY || undefined,
-  };
+/** What every request gets, whoever sent it. */
+export const baseContext = {
+  db,
+  // A function may be frozen once it has answered, so Vercel is told that work is still going on.
+  // Elsewhere `waitUntil` does nothing and the task simply keeps running.
+  afterResponse: (task) =>
+    waitUntil(task().catch((error: unknown) => console.error("Background work failed:", error))),
+  allowPrivateWebhooks: ENV.ALLOW_PRIVATE_WEBHOOKS,
+  socAdminEmail: ENV.SOC_ADMIN_EMAIL || undefined,
+  trafficApiKey: ENV.TRAFFIC_API_KEY || undefined,
+} satisfies Partial<Context>;
+
+const CLIENT_ID = /^[\w-]{1,64}$/;
+
+export async function createContext({ req }: CreateFastifyContextOptions): Promise<Context> {
+  const session = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) });
+  const clientId = String(req.headers["x-client-id"] ?? "");
+  return { ...baseContext, session, origin: CLIENT_ID.test(clientId) ? clientId : undefined };
 }
-
-export type Context = Awaited<ReturnType<typeof createContext>>;

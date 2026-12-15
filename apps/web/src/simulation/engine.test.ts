@@ -243,6 +243,25 @@ describe("tunnel scenario", () => {
   });
 });
 
+describe("shared workspace", () => {
+  it("makes up no faults or hazards for a viewer, and still shows those of others", () => {
+    const { engine, messages, run, vehicle } = setup();
+    engine.command({ type: "background_activity", enabled: false });
+    run(120);
+    expect(messages.filter((m) => m.type === "incident" || m.type === "hazard")).toEqual([]);
+
+    engine.command({
+      type: "restore",
+      hazards: [],
+      patched: [],
+      faults: [{ vehicleId: "VOC-5480", dtc: "P0118", scheduled: false }],
+    });
+    expect(vehicle("VOC-5480").dtcs).toEqual(["P0118"]);
+    engine.command({ type: "fault_cleared", vehicleId: "VOC-5480", dtc: "P0118" });
+    expect(vehicle("VOC-5480").dtcs).toEqual([]);
+  });
+});
+
 describe("reset", () => {
   it("returns to a clean fleet", () => {
     const { engine, run } = setup();

@@ -1,0 +1,1299 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "36e2ed8c-ed80-4e37-b737-3ce2a9d78378",
+  "prevIds": [
+    "288bf0e4-547d-49de-9aae-94a291577a61"
+  ],
+  "footprints": [
+    {
+      "statementType": "create_enum",
+      "statementTarget": [
+        "enum",
+        "public",
+        "part_request_state"
+      ],
+      "writes": [
+        "s|enum|public.part_request_state",
+        "n|enum|public.part_request_state",
+        "e|enum|public.part_request_state",
+        "n|type|public.part_request_state"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_enum",
+      "statementTarget": [
+        "enum",
+        "public",
+        "part_source"
+      ],
+      "writes": [
+        "s|enum|public.part_source",
+        "n|enum|public.part_source",
+        "e|enum|public.part_source",
+        "n|type|public.part_source"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_enum",
+      "statementTarget": [
+        "enum",
+        "public",
+        "manufacturing_ticket_status"
+      ],
+      "writes": [
+        "s|enum|public.manufacturing_ticket_status",
+        "n|enum|public.manufacturing_ticket_status",
+        "e|enum|public.manufacturing_ticket_status",
+        "n|type|public.manufacturing_ticket_status"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "manufacturing_tickets"
+      ],
+      "writes": [
+        "s|tbl|public.manufacturing_tickets",
+        "n|tbl|public.manufacturing_tickets",
+        "e|tbl|public.manufacturing_tickets",
+        "n|rel|public.manufacturing_tickets",
+        "n|type|public.manufacturing_tickets",
+        "n|rel|public.manufacturing_tickets_pkey"
+      ],
+      "reads": [
+        "n|sch|public",
+        "n|enum|public.manufacturing_ticket_status"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "part_request_steps"
+      ],
+      "writes": [
+        "s|tbl|public.part_request_steps",
+        "n|tbl|public.part_request_steps",
+        "e|tbl|public.part_request_steps",
+        "n|rel|public.part_request_steps",
+        "n|type|public.part_request_steps",
+        "n|rel|public.part_request_steps_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "part_requests"
+      ],
+      "writes": [
+        "s|tbl|public.part_requests",
+        "n|tbl|public.part_requests",
+        "e|tbl|public.part_requests",
+        "n|rel|public.part_requests",
+        "n|type|public.part_requests",
+        "n|rel|public.part_requests_pkey"
+      ],
+      "reads": [
+        "n|sch|public",
+        "n|enum|public.part_request_state",
+        "n|enum|public.part_source"
+      ]
+    },
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "garage_orders",
+        "from_stock"
+      ],
+      "writes": [
+        "s|col|public.garage_orders.from_stock",
+        "n|col|public.garage_orders.from_stock",
+        "e|col|public.garage_orders.from_stock"
+      ],
+      "reads": [
+        "n|tbl|public.garage_orders",
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "manufacturing_tickets",
+        "manufacturing_tickets_session_created_idx"
+      ],
+      "writes": [
+        "s|idx|public.manufacturing_tickets_session_created_idx",
+        "n|idx|public.manufacturing_tickets_session_created_idx",
+        "e|idx|public.manufacturing_tickets_session_created_idx",
+        "n|rel|public.manufacturing_tickets_session_created_idx"
+      ],
+      "reads": [
+        "n|tbl|public.manufacturing_tickets",
+        "n|sch|public",
+        "n|col|public.manufacturing_tickets.demo_session_id",
+        "n|col|public.manufacturing_tickets.created_at"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "manufacturing_tickets",
+        "manufacturing_tickets_request_unique"
+      ],
+      "writes": [
+        "s|idx|public.manufacturing_tickets_request_unique",
+        "n|idx|public.manufacturing_tickets_request_unique",
+        "e|idx|public.manufacturing_tickets_request_unique",
+        "n|rel|public.manufacturing_tickets_request_unique"
+      ],
+      "reads": [
+        "n|tbl|public.manufacturing_tickets",
+        "n|sch|public",
+        "n|col|public.manufacturing_tickets.part_request_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "part_request_steps",
+        "part_request_steps_request_idx"
+      ],
+      "writes": [
+        "s|idx|public.part_request_steps_request_idx",
+        "n|idx|public.part_request_steps_request_idx",
+        "e|idx|public.part_request_steps_request_idx",
+        "n|rel|public.part_request_steps_request_idx"
+      ],
+      "reads": [
+        "n|tbl|public.part_request_steps",
+        "n|sch|public",
+        "n|col|public.part_request_steps.part_request_id",
+        "n|col|public.part_request_steps.created_at"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "part_requests",
+        "part_requests_session_created_idx"
+      ],
+      "writes": [
+        "s|idx|public.part_requests_session_created_idx",
+        "n|idx|public.part_requests_session_created_idx",
+        "e|idx|public.part_requests_session_created_idx",
+        "n|rel|public.part_requests_session_created_idx"
+      ],
+      "reads": [
+        "n|tbl|public.part_requests",
+        "n|sch|public",
+        "n|col|public.part_requests.demo_session_id",
+        "n|col|public.part_requests.created_at"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "part_requests",
+        "part_requests_open_fault_unique"
+      ],
+      "writes": [
+        "s|idx|public.part_requests_open_fault_unique",
+        "n|idx|public.part_requests_open_fault_unique",
+        "e|idx|public.part_requests_open_fault_unique",
+        "n|rel|public.part_requests_open_fault_unique"
+      ],
+      "reads": [
+        "n|tbl|public.part_requests",
+        "n|sch|public",
+        "n|col|public.part_requests.demo_session_id",
+        "n|col|public.part_requests.vehicle_id",
+        "n|col|public.part_requests.dtc"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "manufacturing_tickets"
+      ],
+      "writes": [
+        "s|fk|public.manufacturing_tickets.manufacturing_tickets_part_request_id_part_requests_id_fkey",
+        "n|fk|public.manufacturing_tickets.manufacturing_tickets_part_request_id_part_requests_id_fkey",
+        "e|fk|public.manufacturing_tickets.manufacturing_tickets_part_request_id_part_requests_id_fkey",
+        "n|con|public.manufacturing_tickets.manufacturing_tickets_part_request_id_part_requests_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.manufacturing_tickets",
+        "n|sch|public",
+        "n|tbl|public.part_requests",
+        "n|sch|public",
+        "n|col|public.manufacturing_tickets.part_request_id",
+        "n|col|public.part_requests.id",
+        "e|uniqueness|public.part_requests.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "part_request_steps"
+      ],
+      "writes": [
+        "s|fk|public.part_request_steps.part_request_steps_part_request_id_part_requests_id_fkey",
+        "n|fk|public.part_request_steps.part_request_steps_part_request_id_part_requests_id_fkey",
+        "e|fk|public.part_request_steps.part_request_steps_part_request_id_part_requests_id_fkey",
+        "n|con|public.part_request_steps.part_request_steps_part_request_id_part_requests_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.part_request_steps",
+        "n|sch|public",
+        "n|tbl|public.part_requests",
+        "n|sch|public",
+        "n|col|public.part_request_steps.part_request_id",
+        "n|col|public.part_requests.id",
+        "e|uniqueness|public.part_requests.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "part_requests"
+      ],
+      "writes": [
+        "s|fk|public.part_requests.part_requests_vehicle_id_vehicles_id_fkey",
+        "n|fk|public.part_requests.part_requests_vehicle_id_vehicles_id_fkey",
+        "e|fk|public.part_requests.part_requests_vehicle_id_vehicles_id_fkey",
+        "n|con|public.part_requests.part_requests_vehicle_id_vehicles_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.part_requests",
+        "n|sch|public",
+        "n|tbl|public.vehicles",
+        "n|sch|public",
+        "n|col|public.part_requests.vehicle_id",
+        "n|col|public.vehicles.id",
+        "e|uniqueness|public.vehicles.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "part_requests"
+      ],
+      "writes": [
+        "s|fk|public.part_requests.part_requests_incident_id_incidents_id_fkey",
+        "n|fk|public.part_requests.part_requests_incident_id_incidents_id_fkey",
+        "e|fk|public.part_requests.part_requests_incident_id_incidents_id_fkey",
+        "n|con|public.part_requests.part_requests_incident_id_incidents_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.part_requests",
+        "n|sch|public",
+        "n|tbl|public.incidents",
+        "n|sch|public",
+        "n|col|public.part_requests.incident_id",
+        "n|col|public.incidents.id",
+        "e|uniqueness|public.incidents.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "part_requests"
+      ],
+      "writes": [
+        "s|fk|public.part_requests.part_requests_garage_order_id_garage_orders_id_fkey",
+        "n|fk|public.part_requests.part_requests_garage_order_id_garage_orders_id_fkey",
+        "e|fk|public.part_requests.part_requests_garage_order_id_garage_orders_id_fkey",
+        "n|con|public.part_requests.part_requests_garage_order_id_garage_orders_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.part_requests",
+        "n|sch|public",
+        "n|tbl|public.garage_orders",
+        "n|sch|public",
+        "n|col|public.part_requests.garage_order_id",
+        "n|col|public.garage_orders.id",
+        "e|uniqueness|public.garage_orders.id"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "manufacturing_tickets",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "part_request_steps",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "part_requests",
+        "isRlsEnabled": false,
+        "entityType": "tables"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "part_request_state",
+        "values": [
+          "awaiting_approval",
+          "declined",
+          "expired",
+          "on_order",
+          "in_transit",
+          "reserved",
+          "booked",
+          "completed",
+          "cancelled"
+        ],
+        "entityType": "enums"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "part_source",
+        "values": [
+          "garage",
+          "warehouse",
+          "manufacturing"
+        ],
+        "entityType": "enums"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "name": "manufacturing_ticket_status",
+        "values": [
+          "open",
+          "fulfilled",
+          "cancelled"
+        ],
+        "entityType": "enums"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "garage_orders",
+        "name": "from_stock",
+        "type": "boolean",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "true",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "manufacturing_tickets",
+        "name": "id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "gen_random_uuid()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "manufacturing_tickets",
+        "name": "demo_session_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "manufacturing_tickets",
+        "name": "part_request_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "manufacturing_tickets",
+        "name": "reference",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "manufacturing_tickets",
+        "name": "vin",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "manufacturing_tickets",
+        "name": "sku",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "manufacturing_tickets",
+        "name": "part_name",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "manufacturing_tickets",
+        "name": "garage_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "manufacturing_tickets",
+        "name": "status",
+        "type": "manufacturing_ticket_status",
+        "typeSchema": "public",
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'open'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "manufacturing_tickets",
+        "name": "due_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "manufacturing_tickets",
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "manufacturing_tickets",
+        "name": "fulfilled_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "part_request_steps",
+        "name": "id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "gen_random_uuid()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "part_request_steps",
+        "name": "demo_session_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "part_request_steps",
+        "name": "part_request_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "part_request_steps",
+        "name": "kind",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "part_request_steps",
+        "name": "note",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "part_request_steps",
+        "name": "actor",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "part_request_steps",
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "clock_timestamp()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "part_requests",
+        "name": "id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "gen_random_uuid()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "part_requests",
+        "name": "demo_session_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "part_requests",
+        "name": "vehicle_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "part_requests",
+        "name": "incident_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "part_requests",
+        "name": "dtc",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "part_requests",
+        "name": "vin",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "part_requests",
+        "name": "sku",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "part_requests",
+        "name": "part_name",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "part_requests",
+        "name": "state",
+        "type": "part_request_state",
+        "typeSchema": "public",
+        "notNull": true,
+        "dimensions": 0,
+        "default": "'awaiting_approval'",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "part_requests",
+        "name": "source",
+        "type": "part_source",
+        "typeSchema": "public",
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "part_requests",
+        "name": "garage_id",
+        "type": "text",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "part_requests",
+        "name": "garage_order_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "part_requests",
+        "name": "ready_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "part_requests",
+        "name": "expires_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "part_requests",
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "part_requests",
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "typeSchema": null,
+        "notNull": true,
+        "dimensions": 0,
+        "default": "now()",
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "manufacturing_tickets",
+        "name": "manufacturing_tickets_session_created_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "demo_session_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "created_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "manufacturing_tickets",
+        "name": "manufacturing_tickets_request_unique",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "part_request_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "part_request_steps",
+        "name": "part_request_steps_request_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "part_request_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "created_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "part_requests",
+        "name": "part_requests_session_created_idx",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "demo_session_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "created_at",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": false,
+        "where": null,
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "part_requests",
+        "name": "part_requests_open_fault_unique",
+        "nameExplicit": true,
+        "columns": [
+          {
+            "value": "demo_session_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "vehicle_id",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          },
+          {
+            "value": "dtc",
+            "isExpression": false,
+            "asc": true,
+            "nullsFirst": false,
+            "opclass": null
+          }
+        ],
+        "isUnique": true,
+        "where": "\"state\" in ('awaiting_approval', 'on_order', 'in_transit', 'reserved', 'booked')",
+        "with": "",
+        "method": "btree",
+        "entityType": "indexes"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "manufacturing_tickets",
+        "name": "manufacturing_tickets_part_request_id_part_requests_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "part_request_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "part_requests",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "part_request_steps",
+        "name": "part_request_steps_part_request_id_part_requests_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "part_request_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "part_requests",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "CASCADE",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "part_requests",
+        "name": "part_requests_vehicle_id_vehicles_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "vehicle_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "vehicles",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "NO ACTION",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "part_requests",
+        "name": "part_requests_incident_id_incidents_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "incident_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "incidents",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "SET NULL",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "part_requests",
+        "name": "part_requests_garage_order_id_garage_orders_id_fkey",
+        "nameExplicit": false,
+        "columns": [
+          "garage_order_id"
+        ],
+        "schemaTo": "public",
+        "tableTo": "garage_orders",
+        "columnsTo": [
+          "id"
+        ],
+        "onUpdate": "NO ACTION",
+        "onDelete": "SET NULL",
+        "entityType": "fks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "manufacturing_tickets",
+        "name": "manufacturing_tickets_pkey",
+        "columns": [
+          "id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "part_request_steps",
+        "name": "part_request_steps_pkey",
+        "columns": [
+          "id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    },
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "part_requests",
+        "name": "part_requests_pkey",
+        "columns": [
+          "id"
+        ],
+        "nameExplicit": false,
+        "entityType": "pks"
+      }
+    }
+  ]
+}

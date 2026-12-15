@@ -43,8 +43,8 @@ import {
 import { z } from "zod";
 
 import type { Context } from "../context";
-import { isUniqueViolation } from "../demo";
 import { protectedProcedure, router } from "../index";
+import { isUniqueViolation } from "../scope";
 import {
   alertWithAssignee,
   isFixedAdmin,
@@ -93,7 +93,8 @@ const byUrgency = () => [
   asc(socAlerts.id),
 ];
 
-async function riskByVehicle(db: Reader) {
+/** Highest risk first. With a vehicle id, only that vehicle is read. */
+async function riskByVehicle(db: Reader, only?: string) {
   const now = new Date();
   const rows = await db
     .select({
@@ -106,7 +107,12 @@ async function riskByVehicle(db: Reader) {
       lastSeenAt: socAlerts.lastSeenAt,
     })
     .from(socAlerts)
-    .where(gte(socAlerts.detectedAt, new Date(now.getTime() - RISK_WINDOW_DAYS * DAY_MS)));
+    .where(
+      and(
+        gte(socAlerts.detectedAt, new Date(now.getTime() - RISK_WINDOW_DAYS * DAY_MS)),
+        only ? eq(socAlerts.vehicleId, only) : undefined,
+      ),
+    );
   const groups = new Map<string, typeof rows>();
   for (const row of rows) {
     const list = groups.get(row.vehicleId);
@@ -366,7 +372,7 @@ export const socRouter = router({
           )
           .orderBy(desc(socAlerts.detectedAt))
           .limit(200),
-        riskByVehicle(ctx.db),
+        riskByVehicle(ctx.db, alert.vehicleId),
       ]);
       const stale = Date.now() - SOC_ACTION_TIMEOUT_MS;
       return {
@@ -381,7 +387,7 @@ export const socRouter = router({
           alert: toAlert(m.alert, null),
           reasons: m.reasons,
         })),
-        risk: risk.find((v) => v.vehicleId === alert.vehicleId)?.risk ?? 0,
+        risk: risk[0]?.risk ?? 0,
       };
     }),
 
@@ -637,11 +643,11 @@ export const socRouter = router({
           .where(eq(otaRollouts.vehicleId, spec.id))
           .orderBy(desc(otaRollouts.createdAt))
           .limit(20),
-        riskByVehicle(ctx.db),
+        riskByVehicle(ctx.db, spec.id),
       ]);
       return {
         spec,
-        risk: risk.find((v) => v.vehicleId === spec.id)?.risk ?? 0,
+        risk: risk[0]?.risk ?? 0,
         alerts: alerts.map((r) => toAlert(r.alert, r.assigneeName)),
         faults,
         updates,

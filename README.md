@@ -3,7 +3,7 @@
 A software-only connected-vehicle digital twin: a fleet operations console and a driver app on top of one live simulation. Open the app and use the Demo Director bar at the bottom to run a scenario:
 
 - **CAN spoof attack**: an unknown node floods `0x0C0`, the gateway quarantines the car (U0100), a moving OTA is refused with UDS NRC `0x22`, the release is signed off, and a canary rollout patches the zone once the car is in Park.
-- **Cooling valve drift**: P0118 drops the driver's health score; they reserve the VIN-matched part, book a garage and recover.
+- **Cooling valve drift**: P0118 drops the driver's health score. The driver approves the replacement, the part is found ([see Parts replacement](#parts-replacement)), they book a garage and recover. Run it three times to see the part come from a garage, then the warehouse, then a manufacturing ticket.
 - **Tunnel dead zone**: a platoon loses the cloud, brakes over V2V, buffers its telemetry and syncs it at the exit.
 - **Junction collision**: the driver's car crashes at a signalled junction (B0001) and places an automatic eCall. The cars behind stop on its V2V brake warning (EEBL), other traffic takes another road, and the scene is cleared after 45 seconds.
 - **Waterlogged road**: a car hits a hole under water. The shock and wheel slip show in its signals, the area is shared as a V2X hazard message (DENM), and the driver app warns the car behind.
@@ -18,11 +18,27 @@ Fleet Command also has:
 - **Releases**: two different people must sign a release before it can be deployed. The record can be exported.
 - **Terminal and Black box** (in the vehicle inspector): send UDS requests to the gateway, and replay the 30 seconds before and 10 seconds after a fault, intrusion or emergency stop.
 
+## Parts replacement
+
+When a fault needs a new part, the driver is asked to approve the replacement in the companion app. Once they say yes, the part comes from the first place that has it:
+
+1. **A garage within 10 km** of the car. It holds the part, and the driver books a drop-off there.
+2. **The central warehouse.** It sends the part to the garage nearest the car. The courier takes 2 minutes in the demo, so you can watch it arrive.
+3. **Manufacturing.** A ticket is raised (`MFG-…`) with a 10-day due date. When manufacturing marks it delivered, the part travels to the garage the same way.
+
+- Each request is a row in Postgres that moves through fixed states: waiting for the driver, declined, expired, on order, in transit, held at a garage, booked, replaced, cancelled. Every move is checked against the allowed transitions and adds a step to the request's history. Nothing has to keep running while a request waits for the driver or a delivery, which suits serverless functions.
+- Waiting on time happens when the list is read: a request with no answer after 48 hours lapses, and a part in transit becomes held when its arrival time has passed.
+- Stock is counted per session. Only one garage stocks the cooling valve and the warehouse has one, so the first two approvals use them up. Reset clears the count.
+- Two approvals for the last unit at the same moment are serialised by a lock per part family, so only one gets it.
+- Closing the fault cancels its request and any open manufacturing ticket. A breakdown booked straight from Fleet Command skips the approval.
+- Fleet Command's **Parts** tab groups every request by what it is waiting for. An operator can stand in for manufacturing with **Mark delivered**.
+- Other applications get `parts.*` events in the event log and by webhook. Manufacturing can read `GET /api/v1/part-requests` and close a ticket with `POST /api/v1/manufacturing-tickets/{ticketId}/fulfil`.
+
 ## Your own streets
 
 The app asks for your location and then runs the fleet on the real roads around you, with 3D buildings and bridges and a live "You" marker. The 3D button switches to a flat map. If you refuse, or there are too few roads nearby, it stays in the synthetic demo city.
 
-- Your exact position stays in the browser. The road query uses a point rounded to about 1 km, sent to a public Overpass server: [ovp.dresel.systems](https://ovp.dresel.systems) for your part of the world, or [private.coffee](https://overpass.private.coffee) when that fails. Map tiles come from [OpenFreeMap](https://openfreemap.org), which sees which area you look at. Neither needs a key.
+- Your exact position stays in the browser, also when you save the fleet as a [workspace](#workspaces). The road query uses a point rounded to about 1 km, sent to a public Overpass server: [ovp.dresel.systems](https://ovp.dresel.systems) for your part of the world, or [private.coffee](https://overpass.private.coffee) when that fails. Map tiles come from [OpenFreeMap](https://openfreemap.org), which sees which area you look at. Neither needs a key.
 - These servers are free, allow use by apps and come without guarantees. Do not use `overpass-api.de`: it is for OpenStreetMap mappers and has banned this app.
 - They can be slow, so the first visit to an area can take up to a minute. The browser then keeps its roads for 14 days.
 - Each area keeps its own saved history.
@@ -57,11 +73,52 @@ POST /api/telemetry/ingest
 - Post about once a second. After 5 seconds of silence the car goes back to being simulated.
 - Only the newest reading is kept, in the `live_telemetry` table, and the page asks for it once a second while listening.
 - The real speed moves the car along the simulated roads. Its position is not sent or used, and it cannot be stopped from the app.
-- Anyone who has the session ID can send data to that page, so treat it like a password.
+- Anyone who has the session ID can send data to that page, so treat it like a password. This address is for the demo only: a [workspace](#connect-other-applications) needs an API key and uses `/api/v1/telemetry`.
+
+## Workspaces
+
+Without an account, the app is a private demo in one browser. A **workspace** is the same fleet shared by several people and connected applications. Sign in, open the menu next to the title and choose **Save this fleet as a workspace**; the faults, zones and bookings of the demo can come along.
+
+| Role | Can do |
+| --- | --- |
+| Viewer | See everything, change nothing |
+| Operator | Also run the fleet: faults, zones, updates and bookings |
+| Owner | Also invite people, manage keys and webhooks, clear the history and delete the workspace |
+
+- Owners invite people with a link that works once, for 7 days. Emails are not verified, so whoever has the link can join.
+- Changes by one member or application show up on the other open maps within seconds.
+- Every open page still simulates its own traffic, so cars are not in the same spot for everyone. What is shared is what gets saved: faults, hazards, zones, updates, sign-offs and bookings. A viewer's page makes up no faults of its own.
+- A workspace saves the middle of its area, rounded to about 1 km, so that every member sees the same streets. The demo never saves it.
+- In a workspace, a release is signed with the account that is signed in, so one person cannot sign twice.
+
+## Connect other applications
+
+Owners set this up under **People and connections**.
+
+**API keys** belong to one workspace and can do only what you tick: `fleet:read`, `fleet:write`, `telemetry:write` or `events:read`.
+
+```bash
+curl http://localhost:3000/api/v1/incidents -H "Authorization: Bearer voc_…"
+```
+
+- `/api/v1/openapi.json` describes every call, for Postman, client generators and similar.
+- Answers are `{ "data": … }` or `{ "error": { "code", "message" } }`. A key gets 600 calls a minute on each server instance.
+- For a real car, send the body shown under [Telemetry detail and real cars](#telemetry-detail-and-real-cars) to `/api/v1/telemetry` without `demoSessionId`.
+
+**The event log** is at `/api/v1/events`. Pass the `cursor` from the last answer as `after` to get only what is new. Events are kept for 30 days at least.
+
+**Webhooks** call your application when something happens, as signed JSON or as a Slack message.
+
+- Signed calls follow [Standard Webhooks](https://www.standardwebhooks.com): check `webhook-signature` with the secret shown once when you add the webhook.
+- A call that fails is tried again after 1, 5 and 30 minutes, 2 hours and 12 hours. The same event can arrive twice, so ignore a `webhook-id` you have already handled.
+- The server runs no timers. Retries go out with the next event, so for quiet workspaces set `MAINTENANCE_SECRET` and have any scheduler call `POST /api/maintenance` with `Authorization: Bearer <secret>` every few minutes. That call also deletes old events.
+- Addresses on private networks are refused. For local testing set `ALLOW_PRIVATE_WEBHOOKS=true`, never on a server.
+
+To add a REST call, add an entry to `ROUTES` in `packages/api/src/rest.ts`; the OpenAPI description follows by itself. To add a webhook format, such as Teams, add it to `FORMATS` in `packages/api/src/webhooks.ts` and to `WEBHOOK_FORMATS` in `packages/voc-core/src/workspace.ts`.
 
 ## Vehicle SOC
 
-`apps/soc` is a separate app for the security team. It shows the alerts from every open copy of the vehicle app and can act on the cars.
+`apps/soc` is a separate app for the security team. It shows the alerts from every open copy of the vehicle app, whichever workspace it belongs to, and can act on the cars.
 
 - **Alerts**: a queue with filters and owners. Each alert has its CAN evidence, a timeline, a response playbook, similar alerts and an incident report to export.
 - **Response**: an analyst gives a reason and isolates the car or evicts the rogue node. The action counts as done only when the car reports the new state. A flood exploits old firmware, so that car has to be patched from the vehicle app instead of evicted.
@@ -97,16 +154,22 @@ Resetting the demo does not erase SOC history.
 | `apps/web/src/simulation/staging.ts` | Finds junctions, flyovers and open roads to run the scenarios on |
 | `packages/api/src/traffic.ts` | Real traffic incidents from TomTom |
 | `packages/api/src/routers` | tRPC `fleet`, `vehicle`, `ota`, `geofence`, `service`, `security` and `soc` procedures |
+| `packages/api/src/scope.ts` | Decides who may use a fleet: anyone with the ID for a demo, members or API keys for a workspace |
+| `packages/api/src/{events,webhooks}.ts` | The event log, written in the same transaction as the change, and webhook delivery from it |
+| `packages/api/src/{rest,api-keys}.ts` | The public REST API, its OpenAPI description and its keys. It calls the same procedures as the web app |
+| `apps/server/src/public-api.ts` | Connects the REST API and `/api/maintenance` to HTTP |
+| `packages/db/src/schema/workspace.ts` | Workspaces, members, invitations, API keys, events and webhooks |
 | `packages/db/src/schema/voc.ts` | Incidents, rollouts, release sign-offs, geofences, garage orders, health passports, hazard zones and the newest real-car readings |
 | `packages/db/src/schema/soc.ts` | SOC roles, alerts, response actions and the event log |
 
 `apps/web` and `apps/server` deploy to Vercel Serverless, so **never add simulation loops or raw WebSocket servers to `apps/server`**. The server only handles request-sized reads and writes.
 
 - The app works without the backend, but history, bookings and passports need it.
-- Vehicle app procedures need no sign-in. Only the SOC does. Rows are scoped by a random demo session ID stored in the browser. Add authentication and rate limiting before exposing this beyond a demo.
+- The demo needs no sign-in. Its rows are scoped by a random session ID stored in the browser. Workspaces need an account or an API key, and the SOC needs a role. Only API keys are rate limited.
+- The 72 cars are the same in every workspace. Only what happens to them is separate.
 - Black box recordings live in the browser's memory and are lost on reload. Security alerts are too in the vehicle app, but the SOC keeps its own copy.
 - Anyone who can open the vehicle app can send alerts to the SOC, up to 200 per demo session.
-- Release sign-off is modelled on UNECE R156 and is not a compliance tool. Approver names are typed in and not verified.
+- Release sign-off is modelled on UNECE R156 and is not a compliance tool. In the demo, approver names are typed in and not verified.
 - The fleet, traffic, demo city, garages, prices and savings are simulated. 72 cars run full physics; the other 2.4 million are statistical.
 
 ## Stack

@@ -1,8 +1,15 @@
 import type { Wear } from "@vehicle-monitoring/voc-core/health";
 import type { LiveSample } from "@vehicle-monitoring/voc-core/ingest";
 import type { CanaryHealth } from "@vehicle-monitoring/voc-core/ota";
-import { sql } from "drizzle-orm";
 import {
+  OPEN_PART_REQUEST_STATES,
+  PART_REQUEST_STATES,
+  PART_SOURCES,
+  type PartStepKind,
+} from "@vehicle-monitoring/voc-core/parts";
+import { inArray, sql } from "drizzle-orm";
+import {
+  boolean,
   doublePrecision,
   index,
   integer,
@@ -32,6 +39,9 @@ export const rolloutStageEnum = pgEnum("ota_stage", [
   "rolled_back",
 ]);
 export const orderStatusEnum = pgEnum("garage_order_status", ["booked", "completed", "cancelled"]);
+export const partRequestStateEnum = pgEnum("part_request_state", PART_REQUEST_STATES);
+export const partSourceEnum = pgEnum("part_source", PART_SOURCES);
+export const ticketStatusEnum = pgEnum("manufacturing_ticket_status", ["open", "fulfilled", "cancelled"]);
 export const approvalRoleEnum = pgEnum("approval_role", ["homologation", "cybersecurity"]);
 export const geofenceKindEnum = pgEnum("geofence_kind", ["speed_limit", "low_emission"]);
 export const hazardKindEnum = pgEnum("hazard_kind", [
@@ -124,6 +134,8 @@ export const garageOrders = pgTable(
     garageId: text("garage_id").notNull(),
     slot: timestamp("slot", { withTimezone: true }).notNull(),
     quoteUsd: integer("quote_usd").notNull(),
+    /** False when the part was brought in for this visit, so the garage's own stock is untouched. */
+    fromStock: boolean("from_stock").default(true).notNull(),
     status: orderStatusEnum("status").default("booked").notNull(),
     createdAt: createdAt(),
     completedAt: timestamp("completed_at", { withTimezone: true }),
@@ -136,6 +148,88 @@ export const garageOrders = pgTable(
     uniqueIndex("garage_orders_open_fault_unique")
       .on(t.demoSessionId, t.vehicleId, t.dtc)
       .where(sql`${t.status} = 'booked'`),
+  ],
+);
+
+/** A replacement part on its way through the state machine in `voc-core/parts`. */
+export const partRequests = pgTable(
+  "part_requests",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    demoSessionId: uuid("demo_session_id").notNull(),
+    vehicleId: text("vehicle_id")
+      .notNull()
+      .references(() => vehicles.id),
+    incidentId: uuid("incident_id").references(() => incidents.id, { onDelete: "set null" }),
+    dtc: text("dtc").notNull(),
+    vin: text("vin").notNull(),
+    sku: text("sku").notNull(),
+    partName: text("part_name").notNull(),
+    state: partRequestStateEnum("state").default("awaiting_approval").notNull(),
+    source: partSourceEnum("source"),
+    /** Where the part is held, or where it is being sent. */
+    garageId: text("garage_id"),
+    garageOrderId: uuid("garage_order_id").references(() => garageOrders.id, {
+      onDelete: "set null",
+    }),
+    /** When a part on its way reaches the garage. */
+    readyAt: timestamp("ready_at", { withTimezone: true }),
+    /** When an unanswered request lapses. */
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: createdAt(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index("part_requests_session_created_idx").on(t.demoSessionId, t.createdAt),
+    uniqueIndex("part_requests_open_fault_unique")
+      .on(t.demoSessionId, t.vehicleId, t.dtc)
+      .where(inArray(t.state, [...OPEN_PART_REQUEST_STATES])),
+  ],
+);
+
+/** Append-only history of each request. */
+export const partRequestSteps = pgTable(
+  "part_request_steps",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    demoSessionId: uuid("demo_session_id").notNull(),
+    partRequestId: uuid("part_request_id")
+      .notNull()
+      .references(() => partRequests.id, { onDelete: "cascade" }),
+    kind: text("kind").$type<PartStepKind>().notNull(),
+    note: text("note").notNull(),
+    actor: text("actor").notNull(),
+    // The wall clock, unlike now(), moves on within a transaction, so one request's steps keep their order.
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .default(sql`clock_timestamp()`)
+      .notNull(),
+  },
+  (t) => [index("part_request_steps_request_idx").on(t.partRequestId, t.createdAt)],
+);
+
+/** Raised when neither a garage nor the warehouse has the part. */
+export const manufacturingTickets = pgTable(
+  "manufacturing_tickets",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    demoSessionId: uuid("demo_session_id").notNull(),
+    partRequestId: uuid("part_request_id")
+      .notNull()
+      .references(() => partRequests.id, { onDelete: "cascade" }),
+    reference: text("reference").notNull(),
+    vin: text("vin").notNull(),
+    sku: text("sku").notNull(),
+    partName: text("part_name").notNull(),
+    /** Where the finished part is delivered. */
+    garageId: text("garage_id").notNull(),
+    status: ticketStatusEnum("status").default("open").notNull(),
+    dueAt: timestamp("due_at", { withTimezone: true }).notNull(),
+    createdAt: createdAt(),
+    fulfilledAt: timestamp("fulfilled_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("manufacturing_tickets_session_created_idx").on(t.demoSessionId, t.createdAt),
+    uniqueIndex("manufacturing_tickets_request_unique").on(t.partRequestId),
   ],
 );
 

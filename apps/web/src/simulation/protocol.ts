@@ -45,7 +45,7 @@ export const SCENARIO_STEPS = {
   cooling_drift: [
     { id: "drift", label: "Cooling valve starts drifting" },
     { id: "fault", label: "P0118 stored, health score drops" },
-    { id: "booked", label: "Part reserved and service booked" },
+    { id: "booked", label: "Driver approves, part found, visit booked" },
     { id: "serviced", label: "Valve replaced, score recovers" },
   ],
   tunnel: [
@@ -329,6 +329,8 @@ export type SimCommand =
   | { type: "ota_rollback"; rolloutId: string; reason: string }
   | { type: "service_booked"; vehicleId: string; dtc: DtcCode }
   | { type: "service_completed"; vehicleId: string; dtc: DtcCode }
+  /** Someone else in the workspace dealt with this fault. A version means they patched the car. */
+  | { type: "fault_cleared"; vehicleId: string; dtc: DtcCode; version?: string }
   | {
       type: "restore";
       hazards: Hazard[];
@@ -345,6 +347,8 @@ export type SimCommand =
   | { type: "telemetry_mode"; mode: TelemetryMode }
   /** Readings from a real car, `ageMs` after the server received them. */
   | { type: "live"; vehicleId: string; sample: LiveSample; ageMs: number }
+  /** Off for viewers of a workspace: faults made up on their page would be in nobody else's. */
+  | { type: "background_activity"; enabled: boolean }
   | { type: "speed"; factor: number }
   | { type: "reset" };
 

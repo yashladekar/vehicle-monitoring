@@ -25,10 +25,10 @@ import { Bell, CarFront, FileCheck2, ShieldCheck, Siren, TriangleAlert, Wrench }
 import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
 
+import { PartReplacement } from "@/components/driver/part-replacement";
 import { FleetMap } from "@/components/map/fleet-map";
 import { useTraffic } from "@/components/map/use-traffic";
 import { partStatus } from "@/components/twin/parts";
-import { ServiceBooking } from "@/components/voc/service-booking";
 import { useVoc } from "@/components/voc/voc-provider";
 import { formatDistance, formatSlot, formatUsd } from "@/lib/format";
 import type { EcallState, VehicleDetail, VehicleState } from "@/simulation/protocol";
@@ -290,12 +290,7 @@ function Outcomes({ vehicle }: { vehicle: VehicleState }) {
                 </Button>
               </div>
             ) : remedy === "service" ? (
-              <ServiceBooking
-                vehicleId={vehicle.id}
-                dtc={code}
-                confirmLabel="Reserve part and book"
-                roomy
-              />
+              <PartReplacement vehicleId={vehicle.id} dtc={code} />
             ) : (
               <p className="text-sm font-medium">{plain.advice}</p>
             )}
@@ -455,13 +450,7 @@ function ServiceTab({ vehicle, update }: Live & { update: OvernightUpdateState }
           </p>
         ) : dtc ? (
           <div className="mt-3">
-            <ServiceBooking
-              key={dtc}
-              vehicleId={vehicle.id}
-              dtc={dtc}
-              confirmLabel="Reserve part and book"
-              roomy
-            />
+            <PartReplacement key={dtc} vehicleId={vehicle.id} dtc={dtc} />
           </div>
         ) : (
           <p className="mt-1 text-sm text-muted-foreground">

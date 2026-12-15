@@ -8,6 +8,7 @@ import {
   checkFlashPreconditions,
   describeFrame,
   DTC_CATALOG,
+  type DtcCode,
   ECU_NAMES,
   formatBytes,
   formatCanId,
@@ -16,6 +17,7 @@ import {
   type HeroVehicle,
   OTA_RELEASE_NOTE,
   OTA_TARGET_VERSION,
+  PART_REQUEST_STATE_LABEL,
   shortCell,
   TWIN_PARTS,
   type TwinPart,
@@ -35,6 +37,7 @@ import { useTRPC } from "@/utils/trpc";
 import { BlackBoxTab } from "./black-box-tab";
 import { DiagnosticTerminal } from "./diagnostic-terminal";
 import { ForecastTab } from "./forecast-tab";
+import { currentRequest, usePartRequests } from "./part-requests";
 import { ServiceBooking } from "./service-booking";
 import { TelemetrySource } from "./telemetry-source";
 import { useVoc } from "./voc-provider";
@@ -487,11 +490,10 @@ function Remediation({ vehicle }: { vehicle: VehicleState }) {
       ) : (
         bookingOpen &&
         serviceDtc && (
-          <ServiceBooking
+          <InspectorBooking
             key={serviceDtc}
             vehicleId={vehicle.id}
             dtc={serviceDtc}
-            confirmLabel="Reserve part and dispatch"
             onBooked={() => setBookingOpen(false)}
           />
         )
@@ -534,5 +536,34 @@ export function RolloutProgress({ rollout }: { rollout: RolloutState }) {
         <span className="absolute inset-y-[-2px] left-[5%] w-px bg-foreground" aria-hidden />
       </div>
     </div>
+  );
+}
+
+/** An operator's booking. A part the workflow already sent somewhere decides the garage. */
+function InspectorBooking({
+  vehicleId,
+  dtc,
+  onBooked,
+}: {
+  vehicleId: string;
+  dtc: DtcCode;
+  onBooked: () => void;
+}) {
+  const request = currentRequest(usePartRequests(vehicleId).data, vehicleId, dtc);
+  if (request?.state === "on_order" || request?.state === "in_transit")
+    return (
+      <p className="text-xs text-muted-foreground">
+        {PART_REQUEST_STATE_LABEL[request.state]}
+        {request.garageName && `, for ${request.garageName}`}. Book once it arrives.
+      </p>
+    );
+  return (
+    <ServiceBooking
+      vehicleId={vehicleId}
+      dtc={dtc}
+      heldAt={request?.state === "reserved" ? (request.garageId ?? undefined) : undefined}
+      confirmLabel="Reserve part and dispatch"
+      onBooked={onBooked}
+    />
   );
 }

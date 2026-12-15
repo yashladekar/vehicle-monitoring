@@ -1,7 +1,7 @@
 import type { Database } from "@vehicle-monitoring/db";
 import { DRIVER_VEHICLE_ID } from "@vehicle-monitoring/voc-core";
 import { sql } from "drizzle-orm";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { ingestTelemetry } from "../src/ingest";
 import { type Caller, createCaller, testDb } from "./setup";
@@ -38,6 +38,16 @@ describe("telemetry ingest", () => {
 
     await api.fleet.resetDemo({ demoSessionId });
     expect(await api.vehicle.live({ demoSessionId })).toEqual([]);
+  });
+
+  it("writes the car's own row only for its first reading", async () => {
+    const demoSessionId = crypto.randomUUID();
+    const post = () => ingestTelemetry(db, { demoSessionId, vehicleId, obd: { "0D": 30 } });
+    await post();
+    const inserts = vi.spyOn(db, "insert");
+    expect((await post()).status).toBe(202);
+    expect(inserts).toHaveBeenCalledTimes(1);
+    inserts.mockRestore();
   });
 
   it("rejects bad payloads without storing anything", async () => {

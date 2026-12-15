@@ -13,16 +13,17 @@ import { eq } from "drizzle-orm";
 import type { Context } from "./context";
 import { protectedProcedure } from "./index";
 
-export const isFixedAdmin = ({ socAdminEmail }: Pick<Context, "socAdminEmail">, email: string) =>
-  !!socAdminEmail && email.toLowerCase() === socAdminEmail.trim().toLowerCase();
+/** Matched by account id: emails are not verified, so anyone could sign up with the admin's one. */
+export const isFixedAdmin = ({ socAdminUserId }: Pick<Context, "socAdminUserId">, userId: string) =>
+  !!socAdminUserId && userId === socAdminUserId.trim();
 
 /** Read on every request, so a removed role takes effect at once. */
 export async function loadRole(
   db: Pick<Context["db"], "select">,
-  config: Pick<Context, "socAdminEmail">,
+  config: Pick<Context, "socAdminUserId">,
   account: { id: string; email: string },
 ): Promise<SocRole | null> {
-  if (isFixedAdmin(config, account.email)) return "admin";
+  if (isFixedAdmin(config, account.id)) return "admin";
   const [member] = await db
     .select({ role: socMembers.role })
     .from(socMembers)

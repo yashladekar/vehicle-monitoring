@@ -135,7 +135,7 @@ A new account sees nothing until an admin gives it a role. To set up the first a
 
 1. Set `SOC_ORIGIN=http://localhost:3002` in `apps/server/.env` and restart the server.
 2. Open http://localhost:3002/soc and create your account.
-3. Set `SOC_ADMIN_EMAIL` to that address in the same file and restart again. Emails are not verified, so always create the account **before** setting this.
+3. The SOC shows that account's ID while it waits for access. Set `SOC_ADMIN_USER_ID` to it in the same file and restart again. It is an account ID rather than an email because emails are not verified, so anyone could sign up with the admin's address.
 
 How the two apps connect: while a car is under attack, the vehicle app reports it through `security.sync` every 3 seconds, and the reply carries any commands from the SOC. The vehicle app must stay open for a command to reach its car. After 20 seconds without a report the SOC shows "No contact", and an unconfirmed command expires after 60 seconds.
 

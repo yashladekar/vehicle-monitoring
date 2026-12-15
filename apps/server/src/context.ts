@@ -14,7 +14,7 @@ export const baseContext = {
   afterResponse: (task) =>
     waitUntil(task().catch((error: unknown) => console.error("Background work failed:", error))),
   allowPrivateWebhooks: ENV.ALLOW_PRIVATE_WEBHOOKS,
-  socAdminEmail: ENV.SOC_ADMIN_EMAIL || undefined,
+  socAdminUserId: ENV.SOC_ADMIN_USER_ID || undefined,
   trafficApiKey: ENV.TRAFFIC_API_KEY || undefined,
 } satisfies Partial<Context>;
 

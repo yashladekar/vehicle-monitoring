@@ -165,7 +165,7 @@ Resetting the demo does not erase SOC history.
 `apps/web` and `apps/server` deploy to Vercel Serverless, so **never add simulation loops or raw WebSocket servers to `apps/server`**. The server only handles request-sized reads and writes.
 
 - The app works without the backend, but history, bookings and passports need it.
-- The demo needs no sign-in. Its rows are scoped by a random session ID stored in the browser. Workspaces need an account or an API key, and the SOC needs a role. Only API keys are rate limited.
+- The demo needs no sign-in. Its rows are scoped by a random session ID stored in the browser. Workspaces need an account or an API key, and the SOC needs a role. API keys are rate limited per server instance. Sign-in and sign-up are limited to 3 tries per address every 10 seconds, counted in Postgres so every instance shares the count.
 - The 72 cars are the same in every workspace. Only what happens to them is separate.
 - Black box recordings live in the browser's memory and are lost on reload. Security alerts are too in the vehicle app, but the SOC keeps its own copy.
 - Anyone who can open the vehicle app can send alerts to the SOC, up to 200 per demo session and 100 every 10 minutes from all demos together. Alerts from workspaces do not count toward the second limit.

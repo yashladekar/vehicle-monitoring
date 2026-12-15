@@ -21,6 +21,9 @@ export function createAuth(
     }),
     trustedOrigins: [env.CORS_ORIGIN, ...extraOrigins],
     emailAndPassword: { enabled: true },
+    // Kept in Postgres: in memory, each serverless instance would count sign-in attempts on its own.
+    // On everywhere, not only in production, so local runs behave like the deployment.
+    rateLimit: { enabled: true, storage: "database" },
     secret: env.BETTER_AUTH_SECRET,
     baseURL: env.BETTER_AUTH_URL,
     advanced: {

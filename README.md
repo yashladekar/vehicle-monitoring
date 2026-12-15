@@ -70,7 +70,7 @@ POST /api/telemetry/ingest
 ```
 
 - `obd` takes decoded mode 01 values for PIDs `05`, `0C`, `0D`, `11`, `5A` and `5B`. `vss` takes the paths in `packages/voc-core/src/vss.ts`. Anything else is ignored, and `vss` wins where both give a value.
-- Post about once a second. After 5 seconds of silence the car goes back to being simulated.
+- Post about once a second. After 5 seconds of silence the car goes back to being simulated. One address may post 300 times a minute; past that the answer is `429` with `Retry-After`.
 - Only the newest reading is kept, in the `live_telemetry` table, and the page asks for it once a second while listening.
 - The real speed moves the car along the simulated roads. Its position is not sent or used, and it cannot be stopped from the app.
 - Anyone who has the session ID can send data to that page, so treat it like a password. This address is for the demo only: a [workspace](#connect-other-applications) needs an API key and uses `/api/v1/telemetry`.
